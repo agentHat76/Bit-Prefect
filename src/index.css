@@ -1,0 +1,167 @@
+@import "tailwindcss";
+
+@theme {
+  --color-notora-bg: #161513;
+  --color-notora-rail: #141311;
+  --color-notora-sheet: #1C1A17;
+  --color-notora-card: #24211D;
+  --color-notora-elevated: #2C2823;
+  --color-notora-border: #2F2B25;
+  --color-notora-border-light: #3D372F;
+  --color-notora-cream: #F3EFEA;
+  --color-notora-muted: #A69E92;
+  --color-notora-dim: #756E64;
+  --color-notora-gold: #D4A359;
+  --color-notora-gold-hover: #E2B46B;
+  --color-notora-on-accent: #161513;
+  --color-notora-emerald: #4E9F76;
+  --color-notora-coral: #E07A5F;
+
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", "Fira Code", monospace;
+}
+
+@layer base {
+  * {
+    box-sizing: border-box;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: var(--color-notora-bg);
+    color: var(--color-notora-cream);
+    font-family: var(--font-sans);
+    overscroll-behavior-y: contain;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle dark scrollbar */
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--color-notora-border);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--color-notora-border-light);
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Vinyl rotation animation */
+@keyframes spinVinyl {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+.vinyl-spinning {
+  animation: spinVinyl 18s linear infinite;
+}
+.vinyl-paused {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vinyl-spinning {
+    animation: none;
+  }
+  .signal-dot-pulse {
+    animation: none;
+  }
+}
+
+/* Pulse glow for active audio signal path indicator */
+@keyframes pulseDot {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.55;
+    transform: scale(0.88);
+  }
+}
+.signal-dot-pulse {
+  animation: pulseDot 2.2s ease-in-out infinite;
+}
+
+/* Custom Range Sliders */
+input[type="range"].notora-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  background: var(--color-notora-border);
+  border-radius: 9999px;
+  outline: none;
+}
+input[type="range"].notora-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--color-notora-gold);
+  border: 2px solid var(--color-notora-bg);
+  cursor: pointer;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
+  transition: transform 0.12s ease, background-color 0.12s ease;
+}
+input[type="range"].notora-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.15);
+  background: var(--color-notora-gold-hover);
+}
+input[type="range"].notora-slider::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--color-notora-gold);
+  border: 2px solid var(--color-notora-bg);
+  cursor: pointer;
+}
+
+/* Vertical EQ Slider wrapper */
+.eq-slider-wrap {
+  position: relative;
+  width: 34px;
+  height: 132px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.eq-slider-wrap input[type="range"] {
+  width: 120px;
+  height: 6px;
+  transform: rotate(-90deg);
+  transform-origin: center;
+  margin: 0;
+}
+
+/* Android Safe Area Utilities */
+.pt-safe {
+  padding-top: max(1rem, env(safe-area-inset-top));
+}
+.pb-safe {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}

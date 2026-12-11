@@ -1,0 +1,6 @@
+{
+  "name": "Notora",
+  "description": "High-resolution audiophile music player with bit-perfect USB DAC telemetry, 10-band WebAudio parametric EQ, and real-time FFT spectrum analyzer.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

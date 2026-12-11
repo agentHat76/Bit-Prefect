@@ -1,0 +1,2566 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Notora — High-Resolution Audiophile Music Player</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            notora: {
+              bg: '#161513',
+              card: '#24211D',
+              elevated: '#2C2823',
+              border: '#2F2B25',
+              borderLight: '#3D372F',
+              cream: '#F3EFEA',
+              muted: '#A69E92',
+              dim: '#756E64',
+              gold: '#D4A359',
+              goldHover: '#E2B46B',
+              emerald: '#4E9F76',
+              coral: '#E07A5F',
+            }
+          },
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+            mono: ['JetBrains Mono', 'Fira Code', 'monospace'],
+          },
+          boxShadow: {
+            'pill': '0 12px 32px -4px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(243, 239, 234, 0.06)',
+            'gold-glow': '0 0 24px rgba(212, 163, 89, 0.25)',
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+    html, body {
+      background-color: #0F0E0D;
+      color: #F3EFEA;
+      font-family: 'Inter', sans-serif;
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      overflow: hidden;
+      user-select: none;
+    }
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+    }
+    /* Custom subtle scrollbar */
+    ::-webkit-scrollbar {
+      width: 5px;
+      height: 5px;
+    }
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #2F2B25;
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #464037;
+    }
+    /* Vinyl rotation animation */
+    @keyframes spinVinyl {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+    .vinyl-spinning {
+      animation: spinVinyl 18s linear infinite;
+    }
+    .vinyl-paused {
+      animation-play-state: paused;
+    }
+    /* Range input styling for EQ and Balance */
+    input[type="range"].notora-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      background: #2F2B25;
+      border-radius: 999px;
+      outline: none;
+    }
+    input[type="range"].notora-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #D4A359;
+      border: 2px solid #161513;
+      cursor: pointer;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.5);
+      transition: transform 0.12s ease, background-color 0.12s ease;
+    }
+    input[type="range"].notora-slider::-webkit-slider-thumb:hover {
+      transform: scale(1.18);
+      background: #E2B46B;
+    }
+    input[type="range"].notora-slider::-moz-range-thumb {
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #D4A359;
+      border: 2px solid #161513;
+      cursor: pointer;
+    }
+    /* Vertical EQ Slider container */
+    .eq-slider-wrap {
+      position: relative;
+      width: 28px;
+      height: 132px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .eq-slider-wrap input[type="range"] {
+      width: 120px;
+      height: 5px;
+      transform: rotate(-90deg);
+      transform-origin: center;
+      margin: 0;
+    }
+    /* Pulse glow for active signal path dot */
+    @keyframes pulseDot {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.55; transform: scale(0.88); }
+    }
+    .signal-dot-pulse {
+      animation: pulseDot 2.2s ease-in-out infinite;
+    }
+    /* Smooth slide transitions */
+    .sheet-transition {
+      transition: transform 0.36s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.28s ease;
+    }
+  </style>
+</head>
+<body class="flex items-center justify-center min-h-screen bg-[#0D0C0B]">
+
+  <!-- Main Responsive App Shell (Mobile-first flagship frame that scales gracefully on tablet & desktop) -->
+  <div id="appShell" class="relative w-full h-[100dvh] md:h-[94dvh] md:max-w-[540px] lg:max-w-[680px] bg-notora-bg md:rounded-[32px] md:border md:border-notora-border overflow-hidden flex flex-col shadow-2xl">
+
+    <!-- Subtle Top Ambient Warm Glow -->
+    <div class="pointer-events-none absolute -top-24 left-1/2 -translate-x-1/2 w-[380px] h-[200px] rounded-full bg-notora-gold/10 blur-[80px] z-0"></div>
+
+    <!-- Toast Notification Banner (Replaces alert()) -->
+    <div id="toastContainer" class="pointer-events-none fixed top-5 left-1/2 -translate-x-1/2 z-[100] flex flex-col items-center gap-2 w-[90%] max-w-[400px]"></div>
+
+    <!-- Hidden File Inputs for Audio Import & M3U Playlist Import -->
+    <input type="file" id="audioFileInput" multiple accept="audio/*,.flac,.wav,.aiff,.aif,.dsf,.dff,.ape,.mp3,.m4a,.aac,.ogg,.opus,.wma" class="hidden" />
+    <input type="file" id="m3uFileInput" accept=".m3u,.m3u8" class="hidden" />
+
+    <!-- ===================================================================== -->
+    <!-- MAIN SCROLLABLE VIEWPORT (Tabs: Home, Library, Playlists, Settings)   -->
+    <!-- ===================================================================== -->
+    <main id="mainViewport" class="relative z-10 flex-1 overflow-y-auto px-4 sm:px-6 pt-5 pb-44 scroll-smooth">
+
+      <!-- ======================== 1. HOME VIEW ======================== -->
+      <section id="view-home" class="space-y-6">
+        <!-- Header -->
+        <header class="flex items-center justify-between gap-3">
+          <div>
+            <div class="flex items-center gap-2">
+              <span class="inline-block w-2 h-2 rounded-full bg-notora-gold"></span>
+              <span class="text-[11px] font-mono uppercase tracking-[0.18em] text-notora-muted">Notora Audio Engine</span>
+            </div>
+            <h1 class="text-2xl font-semibold tracking-tight text-notora-cream mt-0.5">Listening Room</h1>
+          </div>
+          <button onclick="openSoundPath()" class="flex items-center gap-2 px-3 py-1.5 rounded-full bg-notora-card border border-notora-border hover:border-notora-gold/50 transition text-left">
+            <span id="homeDacStatusDot" class="w-2 h-2 rounded-full bg-notora-gold signal-dot-pulse"></span>
+            <div class="leading-tight">
+              <div id="homeDacBadgeText" class="text-[10px] font-mono font-semibold text-notora-gold uppercase">Bit-Perfect</div>
+              <div id="homeDacNameText" class="text-[11px] text-notora-muted truncate max-w-[115px]">FiiO KA13 DAC</div>
+            </div>
+          </button>
+        </header>
+
+        <!-- Audiophile Telemetry Quick Strip -->
+        <div class="grid grid-cols-3 gap-2.5">
+          <div class="bg-notora-card/90 border border-notora-border rounded-2xl p-3">
+            <div class="text-[11px] text-notora-muted">Master Library</div>
+            <div id="statTotalTracks" class="text-lg font-mono font-semibold text-notora-cream mt-0.5 tabular-nums">6 Tracks</div>
+            <div id="statLosslessRatio" class="text-[10px] font-mono text-notora-emerald mt-0.5">83% Lossless</div>
+          </div>
+          <div class="bg-notora-card/90 border border-notora-border rounded-2xl p-3">
+            <div class="text-[11px] text-notora-muted">Output Clock</div>
+            <div id="statClockRate" class="text-lg font-mono font-semibold text-notora-gold mt-0.5 tabular-nums">192 kHz</div>
+            <div id="statBitDepth" class="text-[10px] font-mono text-notora-muted mt-0.5">24-bit PCM</div>
+          </div>
+          <button onclick="triggerAudioImport()" class="bg-notora-card/90 hover:bg-notora-elevated border border-notora-border hover:border-notora-gold/40 rounded-2xl p-3 text-left transition flex flex-col justify-between">
+            <div class="flex items-center justify-between">
+              <span class="text-[11px] text-notora-muted">Ingest</span>
+              <svg class="w-4 h-4 text-notora-gold" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/></svg>
+            </div>
+            <div class="text-xs font-medium text-notora-cream mt-1">Add Hi-Res Files</div>
+            <div class="text-[10px] font-mono text-notora-dim">FLAC / WAV / MP3</div>
+          </button>
+        </div>
+
+        <!-- Featured / Continue Listening Card -->
+        <div id="featuredCard" class="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#2A251F] via-[#211E1A] to-[#1A1815] border border-notora-border p-4 sm:p-5">
+          <div class="flex items-center gap-4">
+            <div id="featuredArt" class="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl shrink-0 shadow-lg overflow-hidden border border-white/10"></div>
+            <div class="min-w-0 flex-1">
+              <div class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-notora-gold/15 border border-notora-gold/30 text-[10px] font-mono text-notora-gold mb-1.5">
+                <span>MASTER REFERENCE</span>
+              </div>
+              <h2 id="featuredTitle" class="text-base sm:text-lg font-semibold text-notora-cream truncate">Nocturne in Amber Tape</h2>
+              <p id="featuredArtist" class="text-xs sm:text-sm text-notora-muted truncate">Kaelen Vance Trio • Analog Sessions</p>
+              <div class="flex items-center gap-2 mt-2.5">
+                <button onclick="playFeaturedTrack()" class="px-4 py-1.5 rounded-full bg-notora-gold hover:bg-notora-goldHover text-[#161513] font-semibold text-xs flex items-center gap-1.5 transition shadow-gold-glow">
+                  <svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+                  <span>Play Master</span>
+                </button>
+                <span id="featuredSpec" class="text-[11px] font-mono text-notora-muted bg-black/30 px-2.5 py-1 rounded-full border border-white/5">FLAC • 24/192</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Smart Lists -->
+        <div>
+          <div class="flex items-center justify-between mb-3">
+            <h3 class="text-sm font-semibold uppercase tracking-wider text-notora-muted">Smart Collections</h3>
+            <span class="text-[11px] font-mono text-notora-dim">Dynamic</span>
+          </div>
+          <div class="grid grid-cols-3 gap-2.5">
+            <button onclick="filterLibraryBySmart('favorites')" class="group bg-notora-card hover:bg-notora-elevated border border-notora-border rounded-2xl p-3.5 text-left transition">
+              <div class="w-8 h-8 rounded-xl bg-notora-gold/15 text-notora-gold flex items-center justify-center mb-2.5 group-hover:scale-105 transition">
+                <svg class="w-4 h-4 fill-current" viewBox="0 0 24 24"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
+              </div>
+              <div class="text-xs font-semibold text-notora-cream leading-snug">All-time Favorites</div>
+              <div id="smartFavCount" class="text-[11px] font-mono text-notora-muted mt-1">3 tracks</div>
+            </button>
+
+            <button onclick="filterLibraryBySmart('recent')" class="group bg-notora-card hover:bg-notora-elevated border border-notora-border rounded-2xl p-3.5 text-left transition">
+              <div class="w-8 h-8 rounded-xl bg-notora-emerald/15 text-notora-emerald flex items-center justify-center mb-2.5 group-hover:scale-105 transition">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+              </div>
+              <div class="text-xs font-semibold text-notora-cream leading-snug">Playing Lately</div>
+              <div id="smartRecentCount" class="text-[11px] font-mono text-notora-muted mt-1">4 tracks</div>
+            </button>
+
+            <button onclick="filterLibraryBySmart('rediscover')" class="group bg-notora-card hover:bg-notora-elevated border border-notora-border rounded-2xl p-3.5 text-left transition">
+              <div class="w-8 h-8 rounded-xl bg-notora-coral/15 text-notora-coral flex items-center justify-center mb-2.5 group-hover:scale-105 transition">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z"/></svg>
+              </div>
+              <div class="text-xs font-semibold text-notora-cream leading-snug">To Rediscover</div>
+              <div id="smartRediscoverCount" class="text-[11px] font-mono text-notora-muted mt-1">2 gems</div>
+            </button>
+          </div>
+        </div>
+
+        <!-- Decade / Era Categorization -->
+        <div>
+          <div class="flex items-center justify-between mb-2.5">
+            <h3 class="text-sm font-semibold uppercase tracking-wider text-notora-muted">Decade / Era</h3>
+          </div>
+          <div class="flex gap-2 overflow-x-auto pb-1 no-scrollbar">
+            <button onclick="filterLibraryByTag('era', '2020s')" class="shrink-0 px-4 py-2 rounded-full bg-notora-card hover:bg-notora-elevated border border-notora-border hover:border-notora-gold/50 text-xs font-mono text-notora-cream transition">2020s Masters</button>
+            <button onclick="filterLibraryByTag('era', '2010s')" class="shrink-0 px-4 py-2 rounded-full bg-notora-card hover:bg-notora-elevated border border-notora-border hover:border-notora-gold/50 text-xs font-mono text-notora-cream transition">2010s Studio</button>
+            <button onclick="filterLibraryByTag('era', '2000s')" class="shrink-0 px-4 py-2 rounded-full bg-notora-card hover:bg-notora-elevated border border-notora-border hover:border-notora-gold/50 text-xs font-mono text-notora-cream transition">2000s SACD</button>
+            <button onclick="filterLibraryByTag('era', '1990s')" class="shrink-0 px-4 py-2 rounded-full bg-notora-card hover:bg-notora-elevated border border-notora-border hover:border-notora-gold/50 text-xs font-mono text-notora-cream transition">1990s Analog</button>
+          </div>
+        </div>
+
+        <!-- Mood / Style -->
+        <div>
+          <div class="flex items-center justify-between mb-2.5">
+            <h3 class="text-sm font-semibold uppercase tracking-wider text-notora-muted">Mood & Mastering Style</h3>
+          </div>
+          <div class="grid grid-cols-2 gap-2.5">
+            <button onclick="filterLibraryByTag('mood', 'Late Night Analog')" class="p-3.5 rounded-2xl bg-notora-card hover:bg-notora-elevated border border-notora-border text-left transition flex items-center justify-between">
+              <div>
+                <div class="text-xs font-semibold text-notora-cream">Late Night Analog</div>
+                <div class="text-[11px] text-notora-muted mt-0.5">Warm tape & jazz</div>
+              </div>
+              <span class="text-notora-gold font-mono text-xs">→</span>
+            </button>
+            <button onclick="filterLibraryByTag('mood', 'Reference Mastering')" class="p-3.5 rounded-2xl bg-notora-card hover:bg-notora-elevated border border-notora-border text-left transition flex items-center justify-between">
+              <div>
+                <div class="text-xs font-semibold text-notora-cream">Reference Mastering</div>
+                <div class="text-[11px] text-notora-muted mt-0.5">Dynamic range DR14+</div>
+              </div>
+              <span class="text-notora-gold font-mono text-xs">→</span>
+            </button>
+            <button onclick="filterLibraryByTag('mood', 'Acoustic & Chamber')" class="p-3.5 rounded-2xl bg-notora-card hover:bg-notora-elevated border border-notora-border text-left transition flex items-center justify-between">
+              <div>
+                <div class="text-xs font-semibold text-notora-cream">Acoustic & Chamber</div>
+                <div class="text-[11px] text-notora-muted mt-0.5">Natural hall decay</div>
+              </div>
+              <span class="text-notora-gold font-mono text-xs">→</span>
+            </button>
+            <button onclick="filterLibraryByTag('mood', 'Ambient Textures')" class="p-3.5 rounded-2xl bg-notora-card hover:bg-notora-elevated border border-notora-border text-left transition flex items-center justify-between">
+              <div>
+                <div class="text-xs font-semibold text-notora-cream">Ambient Textures</div>
+                <div class="text-[11px] text-notora-muted mt-0.5">Spatial & sub-harmonic</div>
+              </div>
+              <span class="text-notora-gold font-mono text-xs">→</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ======================== 2. LIBRARY VIEW ======================== -->
+      <section id="view-library" class="hidden space-y-4">
+        <header class="flex items-center justify-between gap-2">
+          <div>
+            <h1 class="text-2xl font-semibold tracking-tight text-notora-cream">Library</h1>
+            <p id="librarySubtitle" class="text-xs text-notora-muted mt-0.5">High-resolution local & master catalog</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <button onclick="triggerM3UImport()" title="Import .m3u Playlist" class="px-3 py-2 rounded-full bg-notora-card hover:bg-notora-elevated border border-notora-border text-xs font-mono text-notora-muted hover:text-notora-cream transition">
+              +.M3U
+            </button>
+            <button onclick="triggerAudioImport()" class="px-3.5 py-2 rounded-full bg-notora-gold hover:bg-notora-goldHover text-[#161513] font-semibold text-xs flex items-center gap-1.5 transition">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/></svg>
+              <span>Import</span>
+            </button>
+          </div>
+        </header>
+
+        <!-- Search Input & Active Filter Pill -->
+        <div class="space-y-2">
+          <div class="relative">
+            <svg class="w-4 h-4 text-notora-muted absolute left-3.5 top-1/2 -translate-y-1/2" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+            <input id="librarySearchInput" type="text" placeholder="Search tracks, artists, codecs (FLAC, DSD, 192kHz)..." oninput="renderLibraryContent()" class="w-full bg-notora-card border border-notora-border focus:border-notora-gold rounded-2xl pl-10 pr-9 py-2.5 text-sm text-notora-cream placeholder-notora-dim outline-none transition" />
+            <button id="clearSearchBtn" onclick="clearLibraryFilters()" class="hidden absolute right-3 top-1/2 -translate-y-1/2 text-notora-muted hover:text-notora-cream text-xs font-mono">ESC</button>
+          </div>
+          <div id="activeFilterBanner" class="hidden flex items-center justify-between px-3 py-1.5 rounded-xl bg-notora-gold/15 border border-notora-gold/30 text-xs">
+            <span id="activeFilterLabel" class="text-notora-gold font-medium">Filtered by: All-time Favorites</span>
+            <button onclick="clearLibraryFilters()" class="text-notora-cream hover:underline font-mono text-[11px]">Clear ×</button>
+          </div>
+        </div>
+
+        <!-- Segmented Pill Switcher: Songs, Albums, Artists, Folders -->
+        <div class="grid grid-cols-4 gap-1 p-1 rounded-full bg-notora-card border border-notora-border">
+          <button onclick="setLibrarySubTab('songs')" id="subtab-songs" class="lib-subtab py-1.5 rounded-full text-xs font-medium transition bg-notora-gold text-[#161513] font-semibold">Songs</button>
+          <button onclick="setLibrarySubTab('albums')" id="subtab-albums" class="lib-subtab py-1.5 rounded-full text-xs font-medium transition text-notora-muted hover:text-notora-cream">Albums</button>
+          <button onclick="setLibrarySubTab('artists')" id="subtab-artists" class="lib-subtab py-1.5 rounded-full text-xs font-medium transition text-notora-muted hover:text-notora-cream">Artists</button>
+          <button onclick="setLibrarySubTab('folders')" id="subtab-folders" class="lib-subtab py-1.5 rounded-full text-xs font-medium transition text-notora-muted hover:text-notora-cream">Folders</button>
+        </div>
+
+        <!-- Dynamic Library Content Container -->
+        <div id="libraryContent" class="space-y-2"></div>
+
+        <!-- Drag & Drop Zone Hint -->
+        <div id="dropZoneHint" class="mt-4 border border-dashed border-notora-border rounded-2xl p-4 text-center text-xs text-notora-muted">
+          Drag & drop local <span class="font-mono text-notora-cream">.flac, .wav, .mp3, .ogg, .m4a</span> files anywhere to decode & play immediately.
+        </div>
+      </section>
+
+      <!-- ======================== 3. PLAYLISTS VIEW ======================== -->
+      <section id="view-playlists" class="hidden space-y-5">
+        <header class="flex items-center justify-between">
+          <div>
+            <h1 class="text-2xl font-semibold tracking-tight text-notora-cream">Playlists</h1>
+            <p class="text-xs text-notora-muted mt-0.5">Curated queues with .m3u8 export & reordering</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <button onclick="triggerM3UImport()" class="px-3 py-2 rounded-full bg-notora-card hover:bg-notora-elevated border border-notora-border text-xs font-mono text-notora-cream transition">
+              Import .M3U
+            </button>
+            <button onclick="openCreatePlaylistModal()" class="px-3.5 py-2 rounded-full bg-notora-gold hover:bg-notora-goldHover text-[#161513] font-semibold text-xs flex items-center gap-1.5 transition">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/></svg>
+              <span>New</span>
+            </button>
+          </div>
+        </header>
+
+        <!-- Playlist Selector Pills -->
+        <div id="playlistPillsRow" class="flex gap-2 overflow-x-auto pb-1"></div>
+
+        <!-- Active Playlist Detail Card -->
+        <div id="activePlaylistCard" class="bg-notora-card border border-notora-border rounded-3xl p-4 space-y-4"></div>
+      </section>
+
+      <!-- ======================== 4. SETTINGS & DSP VIEW ======================== -->
+      <section id="view-settings" class="hidden space-y-5">
+        <header class="flex items-center justify-between">
+          <div>
+            <h1 class="text-2xl font-semibold tracking-tight text-notora-cream">Audio & DSP</h1>
+            <p class="text-xs text-notora-muted mt-0.5">Hardware routing, parametric EQ & bit-perfect engine</p>
+          </div>
+          <button onclick="openSoundPath()" class="px-3 py-1.5 rounded-full bg-notora-elevated border border-notora-gold/40 text-xs font-mono text-notora-gold hover:bg-notora-gold/10 transition">
+            Inspect Path →
+          </button>
+        </header>
+
+        <!-- Hardware Output & Exclusive USB DAC Routing -->
+        <div class="bg-notora-card border border-notora-border rounded-3xl p-4 space-y-4">
+          <div class="flex items-center justify-between">
+            <div>
+              <h2 class="text-sm font-semibold text-notora-cream">Output Hardware & USB DAC</h2>
+              <p class="text-xs text-notora-muted">Select physical sink & exclusive clock control</p>
+            </div>
+            <span id="settingsPathStatusPill" class="px-2.5 py-1 rounded-full text-[10px] font-mono font-semibold bg-notora-gold/15 text-notora-gold border border-notora-gold/30">BIT-PERFECT</span>
+          </div>
+
+          <div class="space-y-2">
+            <label class="text-[11px] font-mono uppercase tracking-wider text-notora-muted">Active Physical Endpoint</label>
+            <select id="outputDeviceSelect" onchange="changeOutputDevice(this.value)" class="w-full bg-notora-bg border border-notora-border focus:border-notora-gold rounded-2xl px-3.5 py-2.5 text-xs sm:text-sm text-notora-cream outline-none">
+              <option value="fiio">USB DAC: FiiO KA13 (32-bit / 384 kHz)</option>
+              <option value="chord">USB DAC: Chord Mojo 2 (32-bit / 768 kHz • DSD256)</option>
+              <option value="wired">Wired Reference Headphones (24-bit / 192 kHz)</option>
+              <option value="ldac">Bluetooth LDAC 990 kbps (24-bit / 96 kHz)</option>
+              <option value="monitors">Built-in Studio Monitors (24-bit / 48 kHz OS Mixer)</option>
+            </select>
+          </div>
+
+          <!-- Exclusive USB DAC Mode Toggle -->
+          <div class="flex items-center justify-between pt-2 border-t border-notora-border">
+            <div class="pr-3">
+              <div class="text-xs sm:text-sm font-medium text-notora-cream">Exclusive USB DAC Mode</div>
+              <div class="text-[11px] text-notora-muted">Bypass OS mixer & match hardware clock 1:1</div>
+            </div>
+            <button id="toggleExclusiveDac" onclick="toggleSetting('exclusiveDac')" class="w-12 h-6 rounded-full bg-notora-gold p-0.5 transition-colors flex items-center justify-end">
+              <span class="w-5 h-5 rounded-full bg-[#161513] shadow"></span>
+            </button>
+          </div>
+
+          <!-- DSD Processing Mode -->
+          <div class="flex items-center justify-between pt-2 border-t border-notora-border gap-2">
+            <div>
+              <div class="text-xs sm:text-sm font-medium text-notora-cream">DSD Transport Mode</div>
+              <div class="text-[11px] text-notora-muted">1-bit PDM stream handling</div>
+            </div>
+            <select id="dsdModeSelect" onchange="changeDsdMode(this.value)" class="bg-notora-bg border border-notora-border rounded-xl px-2.5 py-1.5 text-xs font-mono text-notora-cream outline-none">
+              <option value="native">Native DSD</option>
+              <option value="dop">DoP (DSD over PCM)</option>
+              <option value="pcm">PCM Decimation</option>
+            </select>
+          </div>
+
+          <!-- Gapless Playback Toggle -->
+          <div class="flex items-center justify-between pt-2 border-t border-notora-border">
+            <div>
+              <div class="text-xs sm:text-sm font-medium text-notora-cream">Gapless Ring-Buffer Playback</div>
+              <div class="text-[11px] text-notora-muted">Zero-millisecond cross-track transitions</div>
+            </div>
+            <button id="toggleGapless" onclick="toggleSetting('gapless')" class="w-12 h-6 rounded-full bg-notora-gold p-0.5 transition-colors flex items-center justify-end">
+              <span class="w-5 h-5 rounded-full bg-[#161513] shadow"></span>
+            </button>
+          </div>
+        </div>
+
+        <!-- 10-Band Parametric / Graphic Equalizer -->
+        <div class="bg-notora-card border border-notora-border rounded-3xl p-4 space-y-4">
+          <div class="flex items-center justify-between">
+            <div>
+              <h2 class="text-sm font-semibold text-notora-cream">10-Band Precision Equalizer</h2>
+              <p class="text-xs text-notora-muted">Real-time WebAudio Biquad DSP chain</p>
+            </div>
+            <button id="toggleEqBypass" onclick="toggleSetting('eqEnabled')" class="px-3 py-1 rounded-full text-xs font-mono border transition bg-notora-bg text-notora-muted border-notora-border">
+              DSP: BYPASSED
+            </button>
+          </div>
+
+          <!-- AutoEQ Headphone Profiles -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div>
+              <label class="text-[10px] font-mono uppercase tracking-wider text-notora-muted block mb-1">AutoEQ / Curve Preset</label>
+              <select id="eqPresetSelect" onchange="applyEqPreset(this.value)" class="w-full bg-notora-bg border border-notora-border rounded-xl px-3 py-2 text-xs text-notora-cream outline-none">
+                <option value="flat">Flat Reference (0.0 dB)</option>
+                <option value="hd650">Sennheiser HD 650 (AutoEQ)</option>
+                <option value="sundara">Hifiman Sundara (AutoEQ)</option>
+                <option value="xm5">Sony WH-1000XM5 (AutoEQ)</option>
+                <option value="vinyl">Warm Vinyl Tube</option>
+                <option value="subbass">Sub-Bass Reference Lift</option>
+              </select>
+            </div>
+            <div>
+              <div class="flex justify-between text-[10px] font-mono uppercase tracking-wider text-notora-muted mb-1">
+                <span>Pre-Amp Gain</span>
+                <span id="preampValueLabel" class="text-notora-gold">0.0 dB</span>
+              </div>
+              <input id="preampSlider" type="range" min="-12" max="12" step="0.5" value="0" oninput="updatePreamp(this.value)" class="notora-slider w-full h-1.5 mt-2" />
+            </div>
+          </div>
+
+          <!-- 10 Frequency Sliders -->
+          <div class="bg-notora-bg/80 border border-notora-border rounded-2xl p-3 overflow-x-auto">
+            <div id="eqBandsContainer" class="flex items-center justify-between min-w-[420px] gap-1"></div>
+          </div>
+
+          <!-- Stereo Balance & ReplayGain -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-notora-border">
+            <div>
+              <div class="flex justify-between text-[11px] font-mono text-notora-muted mb-1">
+                <span>Stereo Balance</span>
+                <span id="balanceValueLabel" class="text-notora-cream">Center (0%)</span>
+              </div>
+              <input id="balanceSlider" type="range" min="-1" max="1" step="0.05" value="0" oninput="updateBalance(this.value)" class="notora-slider w-full h-1.5" />
+            </div>
+            <div class="flex items-center justify-between sm:justify-end gap-3">
+              <div>
+                <div class="text-xs font-medium text-notora-cream">ReplayGain</div>
+                <div class="text-[10px] text-notora-muted">Album loudness norm</div>
+              </div>
+              <button id="toggleReplayGain" onclick="toggleSetting('replayGain')" class="w-11 h-6 rounded-full bg-notora-border p-0.5 transition-colors flex items-center justify-start">
+                <span class="w-5 h-5 rounded-full bg-notora-cream shadow"></span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- ===================================================================== -->
+    <!-- PERSISTENT MINI-PLAYER (Floats above Floating Pill Bottom Bar)        -->
+    <!-- ===================================================================== -->
+    <div id="miniPlayer" onclick="openNowPlaying()" class="cursor-pointer absolute left-3 right-3 sm:left-5 sm:right-5 bottom-[84px] z-30 bg-[#24211D]/95 backdrop-blur-xl border border-notora-borderLight hover:border-notora-gold/50 rounded-full p-2 pr-3 shadow-pill flex items-center justify-between gap-3 transition-all">
+      <!-- Left: Circular Rotating Vinyl/Album Art with SVG Progress Ring -->
+      <div class="relative w-11 h-11 shrink-0 flex items-center justify-center">
+        <svg class="absolute inset-0 w-full h-full -rotate-90" viewBox="0 0 44 44">
+          <circle cx="22" cy="22" r="20" fill="none" stroke="#2F2B25" stroke-width="2.5"></circle>
+          <circle id="miniProgressRing" cx="22" cy="22" r="20" fill="none" stroke="#D4A359" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="125.66" stroke-dashoffset="125.66"></circle>
+        </svg>
+        <div id="miniVinylArt" class="w-8 h-8 rounded-full overflow-hidden vinyl-spinning vinyl-paused border border-white/15"></div>
+        <div class="absolute w-2 h-2 rounded-full bg-[#161513] border border-notora-gold/70"></div>
+      </div>
+
+      <!-- Center: Track Title, Artist & Mini Format Badge -->
+      <div class="min-w-0 flex-1">
+        <div class="flex items-center gap-1.5">
+          <span id="miniTitle" class="text-xs sm:text-sm font-semibold text-notora-cream truncate">Nocturne in Amber Tape</span>
+          <span id="miniCodecTag" class="shrink-0 text-[9px] font-mono px-1.5 py-0.2 rounded bg-notora-gold/15 text-notora-gold border border-notora-gold/25">FLAC</span>
+        </div>
+        <div id="miniArtist" class="text-[11px] text-notora-muted truncate">Kaelen Vance Trio</div>
+      </div>
+
+      <!-- Right: Favorite Toggle & Play/Pause Action -->
+      <div class="flex items-center gap-1.5 shrink-0" onclick="event.stopPropagation()">
+        <button onclick="toggleCurrentFavorite()" id="miniFavBtn" aria-label="Favorite" class="w-9 h-9 rounded-full hover:bg-white/5 flex items-center justify-center text-notora-muted hover:text-notora-gold transition">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4.318 6.318a4.5 4.5 0 000 6.364L12 20.364l7.682-7.682a4.5 4.5 0 00-6.364-6.364L12 7.636l-1.318-1.318a4.5 4.5 0 00-6.364 0z"/></svg>
+        </button>
+        <button onclick="togglePlayPause()" id="miniPlayBtn" aria-label="Play or Pause" class="w-10 h-10 rounded-full bg-notora-gold hover:bg-notora-goldHover text-[#161513] flex items-center justify-center shadow-md transition">
+          <svg id="miniPlayIcon" class="w-4 h-4 fill-current ml-0.5" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- FLOATING PILL BOTTOM BAR (Home, Library, Playlists, Settings)         -->
+    <!-- ===================================================================== -->
+    <nav class="absolute left-3 right-3 sm:left-5 sm:right-5 bottom-3.5 z-30 h-[60px] bg-[#1E1C18]/95 backdrop-blur-xl border border-notora-border rounded-full px-2 shadow-pill grid grid-cols-4 items-center">
+      <button onclick="switchTab('home')" id="nav-home" class="nav-btn flex flex-col items-center justify-center py-1.5 rounded-full text-notora-gold transition">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"/></svg>
+        <span class="text-[10px] font-medium mt-0.5">Home</span>
+      </button>
+      <button onclick="switchTab('library')" id="nav-library" class="nav-btn flex flex-col items-center justify-center py-1.5 rounded-full text-notora-muted hover:text-notora-cream transition">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 19V6l12-3v13M9 19c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zm12-3c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zM9 10l12-3"/></svg>
+        <span class="text-[10px] font-medium mt-0.5">Library</span>
+      </button>
+      <button onclick="switchTab('playlists')" id="nav-playlists" class="nav-btn flex flex-col items-center justify-center py-1.5 rounded-full text-notora-muted hover:text-notora-cream transition">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 10h16M4 14h10M4 18h6"/></svg>
+        <span class="text-[10px] font-medium mt-0.5">Playlists</span>
+      </button>
+      <button onclick="switchTab('settings')" id="nav-settings" class="nav-btn flex flex-col items-center justify-center py-1.5 rounded-full text-notora-muted hover:text-notora-cream transition">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4"/></svg>
+        <span class="text-[10px] font-medium mt-0.5">Settings</span>
+      </button>
+    </nav>
+
+    <!-- ===================================================================== -->
+    <!-- FULL-SCREEN NOW PLAYING SHEET                                         -->
+    <!-- ===================================================================== -->
+    <div id="nowPlayingSheet" class="sheet-transition translate-y-full opacity-0 pointer-events-none absolute inset-0 z-40 bg-notora-bg flex flex-col justify-between px-5 sm:px-7 pt-5 pb-6 overflow-y-auto">
+      <!-- Top Bar -->
+      <div class="flex items-center justify-between">
+        <button onclick="closeNowPlaying()" aria-label="Close Now Playing" class="w-10 h-10 rounded-full bg-notora-card border border-notora-border flex items-center justify-center text-notora-cream hover:border-notora-gold/50 transition">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
+        </button>
+        <div class="text-center">
+          <div class="text-[10px] font-mono uppercase tracking-[0.2em] text-notora-muted">Playing Master</div>
+          <div id="npAlbumName" class="text-xs font-medium text-notora-cream truncate max-w-[200px]">Analog Sessions Vol. II</div>
+        </div>
+        <button onclick="openAddToPlaylistModal(state.currentTrackIndex)" aria-label="Add to Playlist" class="w-10 h-10 rounded-full bg-notora-card border border-notora-border flex items-center justify-center text-notora-cream hover:border-notora-gold/50 transition">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/></svg>
+        </button>
+      </div>
+
+      <!-- Centerpiece: Rotating Vinyl / Album Art -->
+      <div class="my-3 flex flex-col items-center justify-center">
+        <div class="relative w-52 h-52 sm:w-60 sm:h-60 flex items-center justify-center">
+          <!-- Outer Vinyl Disc Grooves -->
+          <div id="npVinylDisc" class="w-full h-full rounded-full bg-[#11100E] border-[6px] border-[#26231E] shadow-[0_20px_50px_rgba(0,0,0,0.85)] flex items-center justify-center vinyl-spinning vinyl-paused relative overflow-hidden">
+            <!-- Grooves ring SVG -->
+            <svg class="absolute inset-0 w-full h-full opacity-35" viewBox="0 0 200 200">
+              <circle cx="100" cy="100" r="92" fill="none" stroke="#F3EFEA" stroke-width="0.4"/>
+              <circle cx="100" cy="100" r="82" fill="none" stroke="#F3EFEA" stroke-width="0.4"/>
+              <circle cx="100" cy="100" r="72" fill="none" stroke="#F3EFEA" stroke-width="0.4"/>
+              <circle cx="100" cy="100" r="62" fill="none" stroke="#F3EFEA" stroke-width="0.4"/>
+            </svg>
+            <!-- Center Album Label Art -->
+            <div id="npCenterArt" class="w-28 h-28 sm:w-32 sm:h-32 rounded-full overflow-hidden border-2 border-notora-gold/40 shadow-inner z-10"></div>
+            <!-- Spindle Hole -->
+            <div class="absolute w-3.5 h-3.5 rounded-full bg-notora-bg border border-notora-gold/80 z-20"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Track Metadata & Favorite Action -->
+      <div class="flex items-center justify-between gap-3">
+        <div class="min-w-0">
+          <h2 id="npTitle" class="text-xl sm:text-2xl font-bold text-notora-cream truncate">Nocturne in Amber Tape</h2>
+          <p id="npArtist" class="text-sm text-notora-muted truncate mt-0.5">Kaelen Vance Trio</p>
+        </div>
+        <button onclick="toggleCurrentFavorite()" id="npFavBtn" class="w-11 h-11 rounded-full bg-notora-card border border-notora-border flex items-center justify-center text-notora-muted hover:text-notora-gold transition shrink-0">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4.318 6.318a4.5 4.5 0 000 6.364L12 20.364l7.682-7.682a4.5 4.5 0 00-6.364-6.364L12 7.636l-1.318-1.318a4.5 4.5 0 00-6.364 0z"/></svg>
+        </button>
+      </div>
+
+      <!-- Live 60fps FFT Spectrum Analyzer / Oscilloscope Canvas -->
+      <div class="my-2.5 bg-notora-card/80 border border-notora-border rounded-2xl p-2.5">
+        <div class="flex items-center justify-between mb-1.5 px-1">
+          <span class="text-[10px] font-mono text-notora-muted">20 Hz — 20 kHz LOG FFT</span>
+          <button onclick="toggleVisualizerMode()" id="visModeBtn" class="text-[10px] font-mono text-notora-gold hover:underline">
+            Mode: Spectrum
+          </button>
+        </div>
+        <div class="w-full h-14 relative">
+          <canvas id="visualizerCanvas" class="w-full h-full block rounded-lg"></canvas>
+        </div>
+      </div>
+
+      <!-- Interactive Seekable Pre-Computed Waveform Scrub Bar -->
+      <div class="space-y-1.5">
+        <div id="waveformScrubContainer" class="relative w-full h-9 cursor-pointer flex items-center">
+          <canvas id="waveformCanvas" class="w-full h-full block"></canvas>
+        </div>
+        <div class="flex items-center justify-between text-[11px] font-mono text-notora-muted tabular-nums">
+          <span id="npCurrentTime">0:00</span>
+          <!-- TAPPABLE SIGNAL-PATH FORMAT PILL -->
+          <button onclick="openSoundPath()" id="signalPathPill" class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-notora-card hover:bg-notora-elevated border border-notora-gold/40 transition shadow-sm">
+            <span id="signalPillDot" class="w-2 h-2 rounded-full bg-notora-gold signal-dot-pulse"></span>
+            <span id="signalPillText" class="text-[11px] font-mono font-medium text-notora-cream">FLAC • 24-bit/192 kHz</span>
+            <svg class="w-3 h-3 text-notora-muted" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>
+          </button>
+          <span id="npTotalTime">3:42</span>
+        </div>
+      </div>
+
+      <!-- Transport Controls -->
+      <div class="flex items-center justify-between pt-2">
+        <button onclick="toggleShuffle()" id="btnShuffle" aria-label="Shuffle" class="w-10 h-10 rounded-full flex items-center justify-center text-notora-muted hover:text-notora-cream transition">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg>
+        </button>
+
+        <button onclick="prevTrack()" aria-label="Previous Track" class="w-12 h-12 rounded-full bg-notora-card border border-notora-border flex items-center justify-center text-notora-cream hover:border-notora-gold/50 transition">
+          <svg class="w-5 h-5 fill-current" viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>
+        </button>
+
+        <button onclick="togglePlayPause()" id="npPlayBtn" aria-label="Play or Pause" class="w-16 h-16 rounded-full bg-notora-gold hover:bg-notora-goldHover text-[#161513] flex items-center justify-center shadow-gold-glow transition transform active:scale-95">
+          <svg id="npPlayIcon" class="w-7 h-7 fill-current ml-0.5" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+        </button>
+
+        <button onclick="nextTrack()" aria-label="Next Track" class="w-12 h-12 rounded-full bg-notora-card border border-notora-border flex items-center justify-center text-notora-cream hover:border-notora-gold/50 transition">
+          <svg class="w-5 h-5 fill-current" viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>
+        </button>
+
+        <button onclick="cycleRepeat()" id="btnRepeat" aria-label="Repeat" class="relative w-10 h-10 rounded-full flex items-center justify-center text-notora-muted hover:text-notora-cream transition">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
+          <span id="repeatOneBadge" class="hidden absolute top-1.5 right-1.5 text-[8px] font-mono font-bold bg-notora-gold text-[#161513] w-3.5 h-3.5 rounded-full flex items-center justify-center">1</span>
+        </button>
+      </div>
+
+      <!-- Bottom Quick Action Strip (EQ & Output Device Shortcut) -->
+      <div class="flex items-center justify-between gap-2 pt-2 border-t border-notora-border/70">
+        <button onclick="closeNowPlaying(); switchTab('settings');" class="flex-1 py-2 px-3 rounded-2xl bg-notora-card hover:bg-notora-elevated border border-notora-border text-xs text-notora-cream flex items-center justify-center gap-1.5 transition">
+          <svg class="w-3.5 h-3.5 text-notora-gold" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4"/></svg>
+          <span id="npEqQuickLabel">EQ: Flat</span>
+        </button>
+        <button onclick="openSoundPath()" class="flex-1 py-2 px-3 rounded-2xl bg-notora-card hover:bg-notora-elevated border border-notora-border text-xs text-notora-cream flex items-center justify-center gap-1.5 transition">
+          <svg class="w-3.5 h-3.5 text-notora-gold" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2zM9 9h6v6H9V9z"/></svg>
+          <span id="npDeviceQuickLabel" class="truncate">FiiO KA13</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- SOUND PATH TELEMETRY MODAL / BOTTOM SHEET                             -->
+    <!-- ===================================================================== -->
+    <div id="soundPathBackdrop" onclick="closeSoundPath()" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+      <div onclick="event.stopPropagation()" class="w-full max-w-[520px] max-h-[90dvh] bg-[#1C1A17] border border-notora-borderLight rounded-t-[32px] sm:rounded-[32px] p-5 sm:p-6 overflow-y-auto shadow-2xl space-y-4">
+        <!-- Sheet Handle & Header -->
+        <div class="w-10 h-1 rounded-full bg-notora-borderLight mx-auto sm:hidden"></div>
+        <div class="flex items-start justify-between gap-3">
+          <div>
+            <div class="text-[10px] font-mono uppercase tracking-[0.2em] text-notora-muted">Signal Telemetry Audit</div>
+            <h2 class="text-xl font-bold text-notora-cream mt-0.5">Sound Path</h2>
+          </div>
+          <button onclick="closeSoundPath()" class="w-9 h-9 rounded-full bg-notora-card border border-notora-border flex items-center justify-center text-notora-muted hover:text-notora-cream">
+            ✕
+          </button>
+        </div>
+
+        <!-- Overall Signal Status Banner -->
+        <div id="spStatusCard" class="rounded-2xl p-4 border bg-notora-gold/10 border-notora-gold/35 flex items-center justify-between gap-3">
+          <div>
+            <div class="flex items-center gap-2">
+              <span id="spStatusDot" class="w-2.5 h-2.5 rounded-full bg-notora-gold"></span>
+              <span id="spStatusTitle" class="text-sm font-bold text-notora-gold">Bit-Perfect Direct Path</span>
+            </div>
+            <p id="spStatusDesc" class="text-xs text-notora-cream/85 mt-1">Input sample rate & bit depth match DAC hardware clock 1:1. All DSP bypassed.</p>
+          </div>
+          <span id="spStatusBadge" class="shrink-0 px-2.5 py-1 rounded-full text-[10px] font-mono font-semibold uppercase bg-notora-gold text-[#161513]">1:1 LOCK</span>
+        </div>
+
+        <!-- Pipeline Flow Diagram -->
+        <div class="flex items-center justify-between text-[10px] font-mono text-notora-muted bg-notora-bg px-3 py-2 rounded-xl border border-notora-border overflow-x-auto">
+          <span class="text-notora-cream font-semibold">1.FILE</span>
+          <span>──▶</span>
+          <span class="text-notora-cream font-semibold">2.DECODE</span>
+          <span>──▶</span>
+          <span id="flowDspNode" class="text-notora-gold font-semibold">3.BYPASS</span>
+          <span>──▶</span>
+          <span class="text-notora-cream font-semibold">4.OUTPUT</span>
+          <span>──▶</span>
+          <span class="text-notora-cream font-semibold">5.DEVICE</span>
+        </div>
+
+        <!-- 5 Detailed Pipeline Stage Cards -->
+        <div class="space-y-2.5">
+          <!-- Stage 1: FILE -->
+          <div class="bg-notora-card border border-notora-border rounded-2xl p-3.5">
+            <div class="flex items-center justify-between">
+              <span class="text-[10px] font-mono uppercase tracking-wider text-notora-muted">1. FILE (Original Input)</span>
+              <span id="spFileTag" class="text-[10px] font-mono px-2 py-0.5 rounded bg-notora-emerald/15 text-notora-emerald">LOSSLESS</span>
+            </div>
+            <div id="spFilePrimary" class="text-sm font-mono font-semibold text-notora-cream mt-1">FLAC • 192 kHz • Stereo • 24-bit</div>
+            <div id="spFileSecondary" class="text-xs text-notora-muted mt-0.5">Container: Free Lossless Audio Codec (libFLAC) • ~5,420 kbps</div>
+          </div>
+
+          <!-- Stage 2: DECODING -->
+          <div class="bg-notora-card border border-notora-border rounded-2xl p-3.5">
+            <div class="flex items-center justify-between">
+              <span class="text-[10px] font-mono uppercase tracking-wider text-notora-muted">2. DECODING (Internal Engine)</span>
+              <span id="spDecodeTag" class="text-[10px] font-mono text-notora-gold">64-bit Float Core</span>
+            </div>
+            <div id="spDecodePrimary" class="text-sm font-mono font-semibold text-notora-cream mt-1">PCM 24 bit • 192.0 kHz</div>
+            <div id="spDecodeSecondary" class="text-xs text-notora-muted mt-0.5">Unpacked linear PCM stream — zero quantization loss</div>
+          </div>
+
+          <!-- Stage 3: EFFECTS / DSP -->
+          <div class="bg-notora-card border border-notora-border rounded-2xl p-3.5">
+            <div class="flex items-center justify-between">
+              <span class="text-[10px] font-mono uppercase tracking-wider text-notora-muted">3. EFFECTS (DSP Chain)</span>
+              <span id="spDspTag" class="text-[10px] font-mono text-notora-emerald">Bypassed</span>
+            </div>
+            <div id="spDspPrimary" class="text-sm font-mono font-semibold text-notora-cream mt-1">None active (Bit-Perfect Bypass)</div>
+            <div id="spDspSecondary" class="text-xs text-notora-muted mt-0.5">EQ, Pre-Amp, Balance & ReplayGain disengaged</div>
+          </div>
+
+          <!-- Stage 4: OUTPUT -->
+          <div class="bg-notora-card border border-notora-border rounded-2xl p-3.5">
+            <div class="flex items-center justify-between">
+              <span class="text-[10px] font-mono uppercase tracking-wider text-notora-muted">4. OUTPUT (Hardware Interface)</span>
+              <span id="spOutputTag" class="text-[10px] font-mono text-notora-gold">Exclusive HAL</span>
+            </div>
+            <div id="spOutputPrimary" class="text-sm font-mono font-semibold text-notora-cream mt-1">USB Direct • PCM 24 bit • 192.0 kHz</div>
+            <div id="spOutputSecondary" class="text-xs text-notora-emerald mt-0.5">Direct hardware clock match — no resampling</div>
+          </div>
+
+          <!-- Stage 5: DEVICE -->
+          <div class="bg-notora-card border border-notora-border rounded-2xl p-3.5">
+            <div class="flex items-center justify-between">
+              <span class="text-[10px] font-mono uppercase tracking-wider text-notora-muted">5. DEVICE (Physical Endpoint)</span>
+              <span class="text-[10px] font-mono text-notora-muted">Active Sink</span>
+            </div>
+            <div id="spDevicePrimary" class="text-sm font-mono font-semibold text-notora-cream mt-1">USB DAC: FiiO KA13 (32-bit / 384 kHz)</div>
+            <div id="spDeviceSecondary" class="text-xs text-notora-muted mt-0.5">Dual CS43131 DAC • Asynchronous USB Audio Class 2.0</div>
+          </div>
+        </div>
+
+        <!-- Quick Toggle inside Sound Path for Instant Testing -->
+        <div class="pt-2 flex items-center justify-between gap-2">
+          <button onclick="toggleBitPerfectQuick()" id="spQuickBitPerfectBtn" class="flex-1 py-2.5 px-4 rounded-2xl bg-notora-gold text-[#161513] font-semibold text-xs transition">
+            Engage Bit-Perfect Mode
+          </button>
+          <button onclick="closeSoundPath(); switchTab('settings');" class="py-2.5 px-4 rounded-2xl bg-notora-card border border-notora-border text-xs text-notora-cream hover:border-notora-gold/50 transition">
+            DSP Settings
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- PLAYLIST CREATE / ADD-TRACK MODAL                                     -->
+    <!-- ===================================================================== -->
+    <div id="playlistModalBackdrop" onclick="closePlaylistModal()" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+      <div onclick="event.stopPropagation()" class="w-full max-w-[380px] bg-notora-card border border-notora-borderLight rounded-3xl p-5 space-y-4 shadow-2xl">
+        <div class="flex items-center justify-between">
+          <h3 id="playlistModalTitle" class="text-base font-semibold text-notora-cream">New Playlist</h3>
+          <button onclick="closePlaylistModal()" class="text-notora-muted hover:text-notora-cream">✕</button>
+        </div>
+        <div id="playlistModalBody" class="space-y-3"></div>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- ======================================================================= -->
+  <!-- JAVASCRIPT: AUDIO ENGINE, SYNTHESIZER, TELEMETRY & UI CONTROLLER        -->
+  <!-- ======================================================================= -->
+  <script>
+    // =========================================================================
+    // 1. BUILT-IN AUDIOPHILE CATALOG & PROCEDURAL COVER ART GENERATOR
+    // =========================================================================
+    const EQ_FREQUENCIES = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
+    const EQ_LABELS = ['31Hz', '62Hz', '125Hz', '250Hz', '500Hz', '1kHz', '2kHz', '4kHz', '8kHz', '16kHz'];
+
+    const EQ_PRESETS = {
+      flat:    { name: 'Flat Reference',       gains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
+      hd650:   { name: 'Sennheiser HD 650',    gains: [3.2, 2.4, 0.8, -0.5, 0.0, 0.4, 1.2, 2.5, 1.8, 1.0] },
+      sundara: { name: 'Hifiman Sundara',      gains: [4.0, 2.5, 0.5, 0.0, -0.6, 1.4, -1.2, 0.8, 1.5, 0.5] },
+      xm5:     { name: 'Sony WH-1000XM5',      gains: [-3.5, -2.8, -1.5, 0.5, 1.2, 1.8, 2.4, 1.5, 2.2, 3.0] },
+      vinyl:   { name: 'Warm Vinyl Tube',      gains: [2.2, 1.8, 1.2, 0.5, 0.2, -0.4, -1.0, -1.8, -2.5, -3.2] },
+      subbass: { name: 'Sub-Bass Lift',        gains: [5.0, 3.8, 1.5, 0.0, 0.0, 0.0, 0.0, 0.5, 0.8, 0.5] },
+    };
+
+    const OUTPUT_DEVICES = {
+      fiio:     { name: 'USB DAC: FiiO KA13 (32-bit / 384 kHz)', short: 'FiiO KA13', maxRate: 384000, maxBit: 32, dsdSupport: true,  desc: 'Dual CS43131 DAC • Asynchronous USB Audio Class 2.0' },
+      chord:    { name: 'USB DAC: Chord Mojo 2 (32-bit / 768 kHz)', short: 'Chord Mojo 2', maxRate: 768000, maxBit: 32, dsdSupport: true, desc: 'WTA1 FPGA Pulse Array • UHD DSP Hardware Core' },
+      wired:    { name: 'Wired Reference Headphones (24-bit / 192 kHz)', short: 'Wired 3.5mm', maxRate: 192000, maxBit: 24, dsdSupport: false, desc: 'Direct Analog Line-Out • Low-Impedance Headphone Amp' },
+      ldac:     { name: 'Bluetooth LDAC 990 kbps (24-bit / 96 kHz)', short: 'BT LDAC', maxRate: 96000, maxBit: 24, dsdSupport: false, desc: 'Sony LDAC Adaptive Bitrate • Lossy perceptual BT transport' },
+      monitors: { name: 'Built-in Studio Monitors (24-bit / 48 kHz)', short: 'OS Mixer 48k', maxRate: 48000, maxBit: 24, dsdSupport: false, desc: 'Shared OS Audio Mixer • Fixed 48.0 kHz clock domain' }
+    };
+
+    function createProceduralCover(c1, c2, accent, symbol) {
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="100%" height="100%">
+        <defs>
+          <linearGradient id="g_${symbol}" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="${c1}"/>
+            <stop offset="100%" stop-color="${c2}"/>
+          </linearGradient>
+        </defs>
+        <rect width="200" height="200" fill="url(#g_${symbol})"/>
+        <circle cx="100" cy="100" r="68" fill="none" stroke="${accent}" stroke-opacity="0.35" stroke-width="1.5"/>
+        <circle cx="100" cy="100" r="44" fill="none" stroke="${accent}" stroke-opacity="0.6" stroke-width="2"/>
+        <path d="M40 140 Q100 50 160 140" fill="none" stroke="${accent}" stroke-width="2.5" stroke-linecap="round"/>
+        <circle cx="100" cy="95" r="9" fill="${accent}"/>
+      </svg>`;
+      return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+    }
+
+    // Generate deterministic pseudo-random waveform peaks for seek bar
+    function generateWaveformPeaks(seed, count = 72) {
+      const peaks = [];
+      let s = seed * 9301 + 49297;
+      for (let i = 0; i < count; i++) {
+        s = (s * 9301 + 49297) % 233280;
+        const rnd = s / 233280;
+        const envelope = Math.sin((i / count) * Math.PI) * 0.55 + 0.45;
+        peaks.push(Math.max(0.16, Math.min(0.98, (0.28 + rnd * 0.72) * envelope)));
+      }
+      return peaks;
+    }
+
+    const BUILTIN_TRACKS = [
+      {
+        id: 'trk-1',
+        title: 'Nocturne in Amber Tape',
+        artist: 'Kaelen Vance Trio',
+        album: 'Analog Sessions Vol. II',
+        codec: 'FLAC',
+        container: 'Free Lossless Audio Codec (libFLAC)',
+        sampleRate: 192000,
+        bitDepth: 24,
+        bitrate: 5420,
+        channels: 'Stereo',
+        isLossy: false,
+        isDsd: false,
+        duration: 198,
+        era: '2020s',
+        mood: 'Late Night Analog',
+        folder: '/Music/Hi-Res FLAC/Analog Sessions/',
+        favorite: true,
+        recent: true,
+        rediscover: false,
+        cover: createProceduralCover('#3D2B1F', '#181411', '#D4A359', 'amber'),
+        peaks: generateWaveformPeaks(11),
+        synthProfile: { root: 146.83, chord: [0, 3, 7, 10, 14], tempo: 72, timbre: 'rhodes' } // D minor 9
+      },
+      {
+        id: 'trk-2',
+        title: 'Kyoto Rain on Cedar',
+        artist: 'Sora Takahashi',
+        album: '1-Bit Direct Masters',
+        codec: 'DSD64',
+        container: 'Sony DSF 1-bit PDM Stream',
+        sampleRate: 2822400,
+        bitDepth: 1,
+        bitrate: 5645,
+        channels: 'Stereo',
+        isLossy: false,
+        isDsd: true,
+        dsdRateLabel: 'DSD64 • 2.8224 MHz',
+        duration: 224,
+        era: '2020s',
+        mood: 'Ambient Textures',
+        folder: '/Music/DSD Masters/Sora Takahashi/',
+        favorite: true,
+        recent: true,
+        rediscover: false,
+        cover: createProceduralCover('#1F332D', '#121816', '#4E9F76', 'kyoto'),
+        peaks: generateWaveformPeaks(22),
+        synthProfile: { root: 130.81, chord: [0, 4, 7, 11, 14], tempo: 64, timbre: 'pad' } // C major 9
+      },
+      {
+        id: 'trk-3',
+        title: 'Gold Leaf Reverie',
+        artist: 'Clara Lindqvist Quartet',
+        album: 'Stockholm Chamber Live',
+        codec: 'FLAC',
+        container: 'Free Lossless Audio Codec (libFLAC)',
+        sampleRate: 96000,
+        bitDepth: 24,
+        bitrate: 2910,
+        channels: 'Stereo',
+        isLossy: false,
+        isDsd: false,
+        duration: 246,
+        era: '2010s',
+        mood: 'Acoustic & Chamber',
+        folder: '/Music/Hi-Res FLAC/Stockholm Chamber/',
+        favorite: true,
+        recent: false,
+        rediscover: true,
+        cover: createProceduralCover('#3A2E25', '#1B1714', '#E5C185', 'gold'),
+        peaks: generateWaveformPeaks(33),
+        synthProfile: { root: 174.61, chord: [0, 4, 7, 9, 14], tempo: 84, timbre: 'chamber' } // F maj6/9
+      },
+      {
+        id: 'trk-4',
+        title: 'Velvet Oscilloscope',
+        artist: 'Maren & The Telemetry',
+        album: 'Reference Mastering Suite',
+        codec: 'WAV',
+        container: 'RIFF WAVE Uncompressed PCM Float',
+        sampleRate: 384000,
+        bitDepth: 32,
+        bitrate: 24576,
+        channels: 'Stereo',
+        isLossy: false,
+        isDsd: false,
+        duration: 185,
+        era: '2020s',
+        mood: 'Reference Mastering',
+        folder: '/Music/Hi-Res FLAC/Reference Suite/',
+        favorite: false,
+        recent: true,
+        rediscover: false,
+        cover: createProceduralCover('#2A2438', '#15131B', '#D4A359', 'velvet'),
+        peaks: generateWaveformPeaks(44),
+        synthProfile: { root: 110.00, chord: [0, 3, 7, 10, 12], tempo: 96, timbre: 'analog' } // A minor 7
+      },
+      {
+        id: 'trk-5',
+        title: 'Blue Note Midnight 1998',
+        artist: 'Marcus Thorne Quintet',
+        album: 'Village Vanguard Remaster',
+        codec: 'ALAC',
+        container: 'Apple Lossless MP4 Container',
+        sampleRate: 88200,
+        bitDepth: 24,
+        bitrate: 2640,
+        channels: 'Stereo',
+        isLossy: false,
+        isDsd: false,
+        duration: 212,
+        era: '1990s',
+        mood: 'Late Night Analog',
+        folder: '/Music/Hi-Res FLAC/Classic Remasters/',
+        favorite: false,
+        recent: false,
+        rediscover: true,
+        cover: createProceduralCover('#262E3B', '#14171D', '#E2B46B', 'bluenote'),
+        peaks: generateWaveformPeaks(55),
+        synthProfile: { root: 164.81, chord: [0, 3, 7, 11, 14], tempo: 76, timbre: 'rhodes' } // E min(maj9)
+      },
+      {
+        id: 'trk-6',
+        title: 'Neon Highway Compression',
+        artist: 'Echoes of 2004',
+        album: 'FM Broadcast Archive',
+        codec: 'MP3',
+        container: 'MPEG-1 Audio Layer III (libmpg123)',
+        sampleRate: 44100,
+        bitDepth: 16,
+        bitrate: 320,
+        channels: 'Stereo',
+        isLossy: true,
+        isDsd: false,
+        duration: 174,
+        era: '2000s',
+        mood: 'Reference Mastering',
+        folder: '/Music/Compressed Archive/',
+        favorite: false,
+        recent: true,
+        rediscover: false,
+        cover: createProceduralCover('#3B2322', '#191212', '#E07A5F', 'neon'),
+        peaks: generateWaveformPeaks(66),
+        synthProfile: { root: 196.00, chord: [0, 5, 7, 10, 14], tempo: 112, timbre: 'analog' } // G7sus4
+      }
+    ];
+
+    // =========================================================================
+    // 2. APPLICATION STATE
+    // =========================================================================
+    const state = {
+      tracks: [...BUILTIN_TRACKS],
+      currentTrackIndex: 0,
+      isPlaying: false,
+      currentTime: 0,
+      shuffle: false,
+      repeatMode: 'all', // 'off' | 'all' | 'one'
+      activeTab: 'home',
+      librarySubTab: 'songs',
+      libraryFilter: null, // { type: 'smart'|'era'|'mood'|'folder', value: string, label: string }
+      selectedFolder: '/Music/Hi-Res FLAC/',
+      visualizerMode: 'spectrum', // 'spectrum' | 'oscilloscope'
+      playlists: [
+        { id: 'pl-1', name: 'DAC Reference Test', trackIds: ['trk-1', 'trk-2', 'trk-4'] },
+        { id: 'pl-2', name: 'Late Night Vinyl Warmth', trackIds: ['trk-1', 'trk-3', 'trk-5'] }
+      ],
+      activePlaylistId: 'pl-1',
+      settings: {
+        outputDevice: 'fiio',
+        exclusiveDac: true,
+        dsdMode: 'native',
+        gapless: true,
+        eqEnabled: false,
+        eqPreset: 'flat',
+        eqGains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        preamp: 0,
+        balance: 0,
+        replayGain: false
+      }
+    };
+
+    // =========================================================================
+    // 3. REAL WEB AUDIO API ENGINE (SYNTHESIZER + LOCAL FILE + 10-BAND EQ)
+    // =========================================================================
+    const audioEngine = {
+      ctx: null,
+      analyser: null,
+      preampNode: null,
+      eqFilters: [],
+      pannerNode: null,
+      masterGain: null,
+      // For local HTMLAudioElement files
+      htmlAudio: null,
+      mediaElementSource: null,
+      // For procedural audiophile synthesizer
+      synthTimer: null,
+      synthStep: 0,
+      isUsingFile: false,
+      lastTickTime: null,
+
+      init() {
+        if (this.ctx) {
+          if (this.ctx.state === 'suspended') this.ctx.resume();
+          return;
+        }
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        this.ctx = new AudioCtx();
+
+        // Pre-amp Gain
+        this.preampNode = this.ctx.createGain();
+        this.preampNode.gain.value = 1.0;
+
+        // 10-Band Biquad EQ Chain
+        this.eqFilters = EQ_FREQUENCIES.map((freq, idx) => {
+          const filter = this.ctx.createBiquadFilter();
+          filter.type = idx === 0 ? 'lowshelf' : (idx === EQ_FREQUENCIES.length - 1 ? 'highshelf' : 'peaking');
+          filter.frequency.value = freq;
+          filter.Q.value = 1.41;
+          filter.gain.value = 0;
+          return filter;
+        });
+
+        // Stereo Balance Panner
+        this.pannerNode = this.ctx.createStereoPanner ? this.ctx.createStereoPanner() : this.ctx.createGain();
+
+        // Analyser for 60fps FFT & Oscilloscope
+        this.analyser = this.ctx.createAnalyser();
+        this.analyser.fftSize = 2048;
+        this.analyser.smoothingTimeConstant = 0.82;
+
+        // Master Output Gain
+        this.masterGain = this.ctx.createGain();
+        this.masterGain.gain.value = 0.78;
+
+        // Wire DSP graph: preamp -> eq[0..9] -> panner -> analyser -> masterGain -> destination
+        let prevNode = this.preampNode;
+        this.eqFilters.forEach(f => {
+          prevNode.connect(f);
+          prevNode = f;
+        });
+        prevNode.connect(this.pannerNode);
+        this.pannerNode.connect(this.analyser);
+        this.analyser.connect(this.masterGain);
+        this.masterGain.connect(this.ctx.destination);
+
+        // Setup HTML5 Audio Element for local files
+        this.htmlAudio = new Audio();
+        this.htmlAudio.crossOrigin = 'anonymous';
+        this.htmlAudio.addEventListener('ended', () => handleTrackEnded());
+        this.mediaElementSource = this.ctx.createMediaElementSource(this.htmlAudio);
+        this.mediaElementSource.connect(this.preampNode);
+
+        this.applyDspSettings();
+      },
+
+      applyDspSettings() {
+        if (!this.ctx) return;
+        const { eqEnabled, eqGains, preamp, balance, replayGain } = state.settings;
+        const rgOffsetDb = replayGain ? -2.5 : 0;
+        const effectivePreampDb = eqEnabled ? (preamp + rgOffsetDb) : rgOffsetDb;
+        this.preampNode.gain.setTargetAtTime(Math.pow(10, effectivePreampDb / 20), this.ctx.currentTime, 0.02);
+
+        this.eqFilters.forEach((filter, i) => {
+          const g = eqEnabled ? eqGains[i] : 0;
+          filter.gain.setTargetAtTime(g, this.ctx.currentTime, 0.02);
+        });
+
+        if (this.pannerNode && this.pannerNode.pan) {
+          const b = eqEnabled ? balance : 0;
+          this.pannerNode.pan.setTargetAtTime(b, this.ctx.currentTime, 0.02);
+        }
+      },
+
+      startPlayback(track) {
+        this.init();
+        this.stopAllSources();
+
+        if (track.objectUrl) {
+          // Local audio file
+          this.isUsingFile = true;
+          this.htmlAudio.src = track.objectUrl;
+          this.htmlAudio.currentTime = state.currentTime;
+          this.htmlAudio.play().catch(() => {});
+        } else {
+          // Built-in audiophile harmonic synthesizer
+          this.isUsingFile = false;
+          this.synthStep = Math.floor(state.currentTime * 2);
+          this.triggerSynthChord(track);
+          const intervalMs = Math.round((60 / (track.synthProfile?.tempo || 76)) * 1000 * 2);
+          this.synthTimer = setInterval(() => {
+            if (!state.isPlaying) return;
+            this.synthStep++;
+            this.triggerSynthChord(track);
+          }, intervalMs);
+        }
+        this.lastTickTime = performance.now();
+      },
+
+      stopAllSources() {
+        if (this.synthTimer) {
+          clearInterval(this.synthTimer);
+          this.synthTimer = null;
+        }
+        if (this.htmlAudio && !this.htmlAudio.paused) {
+          this.htmlAudio.pause();
+        }
+      },
+
+      seek(seconds) {
+        state.currentTime = Math.max(0, Math.min(seconds, getCurrentTrack().duration));
+        if (this.isUsingFile && this.htmlAudio) {
+          this.htmlAudio.currentTime = state.currentTime;
+        }
+      },
+
+      // Warm audiophile chord & harmonic generator so built-in demo tracks sound rich & musical
+      triggerSynthChord(track) {
+        if (!this.ctx || !state.isPlaying) return;
+        const now = this.ctx.currentTime;
+        const profile = track.synthProfile || { root: 146.83, chord: [0, 3, 7, 10, 14], timbre: 'rhodes' };
+        // Subtle 4-bar harmonic progression shift
+        const progressionOffsets = [0, -2, 3, -5];
+        const rootShift = progressionOffsets[this.synthStep % progressionOffsets.length];
+        const baseFreq = profile.root * Math.pow(2, rootShift / 12);
+
+        // Warm sub-bass fundamental
+        const subOsc = this.ctx.createOscillator();
+        const subGain = this.ctx.createGain();
+        subOsc.type = 'sine';
+        subOsc.frequency.setValueAtTime(baseFreq * 0.5, now);
+        subGain.gain.setValueAtTime(0.0001, now);
+        subGain.gain.exponentialRampToValueAtTime(0.14, now + 0.12);
+        subGain.gain.exponentialRampToValueAtTime(0.0001, now + 2.4);
+        subOsc.connect(subGain);
+        subGain.connect(this.preampNode);
+        subOsc.start(now);
+        subOsc.stop(now + 2.5);
+
+        // Chord voices
+        profile.chord.forEach((semitone, idx) => {
+          const osc = this.ctx.createOscillator();
+          const voiceGain = this.ctx.createGain();
+          const voiceFilter = this.ctx.createBiquadFilter();
+
+          const freq = baseFreq * Math.pow(2, semitone / 12);
+          osc.type = profile.timbre === 'analog' ? 'sawtooth' : (profile.timbre === 'pad' ? 'triangle' : 'sine');
+          osc.frequency.setValueAtTime(freq, now + idx * 0.04);
+          // Slight warm analog detune
+          osc.detune.setValueAtTime((idx % 2 === 0 ? 1 : -1) * 4.5, now);
+
+          voiceFilter.type = 'lowpass';
+          voiceFilter.frequency.setValueAtTime(profile.timbre === 'analog' ? 1400 : 2800, now);
+          voiceFilter.frequency.exponentialRampToValueAtTime(650, now + 2.4);
+
+          const peak = 0.055 / Math.sqrt(idx + 1);
+          voiceGain.gain.setValueAtTime(0.0001, now + idx * 0.04);
+          voiceGain.gain.exponentialRampToValueAtTime(peak, now + idx * 0.04 + 0.15);
+          voiceGain.gain.exponentialRampToValueAtTime(0.0001, now + 2.6);
+
+          osc.connect(voiceFilter);
+          voiceFilter.connect(voiceGain);
+          voiceGain.connect(this.preampNode);
+
+          osc.start(now + idx * 0.04);
+          osc.stop(now + 2.7);
+        });
+      }
+    };
+
+    // =========================================================================
+    // 4. TELEMETRY & SOUND PATH ENGINE
+    // =========================================================================
+    function computeSoundPathTelemetry() {
+      const track = getCurrentTrack();
+      const device = OUTPUT_DEVICES[state.settings.outputDevice];
+      const { exclusiveDac, dsdMode, eqEnabled, replayGain } = state.settings;
+
+      // Determine active DSP modules
+      const activeDspModules = [];
+      if (eqEnabled) {
+        const hasEqDelta = state.settings.eqGains.some(g => Math.abs(g) > 0.05);
+        if (hasEqDelta) activeDspModules.push(`10-Band EQ (${EQ_PRESETS[state.settings.eqPreset]?.name || 'Custom'})`);
+        if (Math.abs(state.settings.preamp) > 0.05) activeDspModules.push(`Pre-Amp (${state.settings.preamp > 0 ? '+' : ''}${state.settings.preamp} dB)`);
+        if (Math.abs(state.settings.balance) > 0.02) activeDspModules.push(`Balance (${Math.round(state.settings.balance * 100)}%)`);
+      }
+      if (replayGain) activeDspModules.push('ReplayGain (-2.5 dB)');
+
+      const hasDsp = activeDspModules.length > 0;
+      const isBtLossy = state.settings.outputDevice === 'ldac';
+      const isOsMixerForced = !exclusiveDac || state.settings.outputDevice === 'monitors';
+
+      // Target output rate & bit depth
+      let outSampleRate = track.isDsd ? (dsdMode === 'pcm' ? 88200 : track.sampleRate) : track.sampleRate;
+      let outBitDepth = track.isDsd ? (dsdMode === 'pcm' ? 24 : 1) : track.bitDepth;
+      let resampled = false;
+      let resampleReason = 'Direct hardware clock match — no resampling';
+
+      if (isOsMixerForced) {
+        outSampleRate = 48000;
+        outBitDepth = 24;
+        if (track.sampleRate !== 48000) {
+          resampled = true;
+          resampleReason = `Resampled ${formatSampleRate(track.sampleRate)} → 48.0 kHz by OS shared mixer`;
+        }
+      } else if (!track.isDsd && track.sampleRate > device.maxRate) {
+        outSampleRate = device.maxRate;
+        resampled = true;
+        resampleReason = `Downsampled ${formatSampleRate(track.sampleRate)} → ${formatSampleRate(device.maxRate)} (DAC limit)`;
+      } else if (track.isDsd && !device.dsdSupport) {
+        outSampleRate = Math.min(176400, device.maxRate);
+        outBitDepth = 24;
+        resampled = true;
+        resampleReason = `DSD decimated to PCM 24-bit / ${formatSampleRate(outSampleRate)} (DAC lacks native DSD)`;
+      }
+
+      // Determine Overall Signal Status:
+      // 1. 'bit-perfect': Lossless + Exclusive DAC + No DSP + No Resampling + Not BT LDAC
+      // 2. 'converted': Lossy source (MP3) OR Active DSP OR Resampled OR Bluetooth LDAC
+      // 3. 'lossless': Lossless source with non-destructive OS/headroom handling
+      let statusType = 'bit-perfect';
+      if (track.isLossy || hasDsp || resampled || isBtLossy) {
+        statusType = 'converted';
+      } else if (!exclusiveDac) {
+        statusType = 'lossless';
+      }
+
+      return {
+        track,
+        device,
+        statusType,
+        hasDsp,
+        activeDspModules,
+        resampled,
+        resampleReason,
+        outSampleRate,
+        outBitDepth,
+        exclusiveDac,
+        dsdMode
+      };
+    }
+
+    function updateTelemetryUI() {
+      const t = computeSoundPathTelemetry();
+      const track = t.track;
+
+      // Format pill string beneath scrub bar
+      const pillText = track.isDsd
+        ? `DSD64 • 2.8 MHz`
+        : track.isLossy
+          ? `${track.codec} • ${(track.sampleRate / 1000).toFixed(1)} kHz • ${track.bitrate} kbps`
+          : `${track.codec} • ${track.bitDepth}-bit/${(track.sampleRate / 1000).toFixed(track.sampleRate % 1000 === 0 ? 0 : 1)} kHz`;
+
+      document.getElementById('signalPillText').textContent = pillText;
+      document.getElementById('npDeviceQuickLabel').textContent = t.device.short;
+      document.getElementById('npEqQuickLabel').textContent = state.settings.eqEnabled
+        ? `EQ: ${EQ_PRESETS[state.settings.eqPreset]?.name.split(' ')[0] || 'Custom'}`
+        : 'EQ: Bypassed';
+
+      // Update Home & Now Playing status dots & badges
+      const dotColorClass = t.statusType === 'bit-perfect'
+        ? 'bg-notora-gold'
+        : t.statusType === 'lossless'
+          ? 'bg-notora-cream'
+          : 'bg-notora-coral';
+
+      const statusShort = t.statusType === 'bit-perfect'
+        ? 'Bit-Perfect'
+        : t.statusType === 'lossless'
+          ? 'High-Res'
+          : 'Converted';
+
+      document.getElementById('signalPillDot').className = `w-2 h-2 rounded-full ${dotColorClass} signal-dot-pulse`;
+      document.getElementById('homeDacStatusDot').className = `w-2 h-2 rounded-full ${dotColorClass} signal-dot-pulse`;
+      document.getElementById('homeDacBadgeText').textContent = statusShort;
+      document.getElementById('homeDacBadgeText').className = `text-[10px] font-mono font-semibold uppercase ${
+        t.statusType === 'bit-perfect' ? 'text-notora-gold' : t.statusType === 'lossless' ? 'text-notora-cream' : 'text-notora-coral'
+      }`;
+      document.getElementById('homeDacNameText').textContent = t.device.short;
+
+      // Home clock stats
+      document.getElementById('statClockRate').textContent = t.outSampleRate >= 1000000
+        ? `${(t.outSampleRate / 1000000).toFixed(2)} MHz`
+        : `${(t.outSampleRate / 1000).toFixed(t.outSampleRate % 1000 === 0 ? 0 : 1)} kHz`;
+      document.getElementById('statBitDepth').textContent = t.outBitDepth === 1 ? '1-bit PDM' : `${t.outBitDepth}-bit PCM`;
+
+      // Settings status pill
+      const settingsPill = document.getElementById('settingsPathStatusPill');
+      settingsPill.textContent = statusShort.toUpperCase();
+      settingsPill.className = `px-2.5 py-1 rounded-full text-[10px] font-mono font-semibold border ${
+        t.statusType === 'bit-perfect'
+          ? 'bg-notora-gold/15 text-notora-gold border-notora-gold/30'
+          : t.statusType === 'lossless'
+            ? 'bg-notora-cream/15 text-notora-cream border-notora-cream/30'
+            : 'bg-notora-coral/15 text-notora-coral border-notora-coral/30'
+      }`;
+
+      // Sound Path Modal Content
+      const spCard = document.getElementById('spStatusCard');
+      const spDot = document.getElementById('spStatusDot');
+      const spTitle = document.getElementById('spStatusTitle');
+      const spDesc = document.getElementById('spStatusDesc');
+      const spBadge = document.getElementById('spStatusBadge');
+
+      if (t.statusType === 'bit-perfect') {
+        spCard.className = 'rounded-2xl p-4 border bg-notora-gold/10 border-notora-gold/35 flex items-center justify-between gap-3';
+        spDot.className = 'w-2.5 h-2.5 rounded-full bg-notora-gold';
+        spTitle.className = 'text-sm font-bold text-notora-gold';
+        spTitle.textContent = 'Bit-Perfect Direct Path';
+        spDesc.textContent = 'Input sample rate and bit depth match the DAC hardware clock 1:1. All software DSP is bypassed.';
+        spBadge.className = 'shrink-0 px-2.5 py-1 rounded-full text-[10px] font-mono font-semibold uppercase bg-notora-gold text-[#161513]';
+        spBadge.textContent = '1:1 LOCK';
+      } else if (t.statusType === 'lossless') {
+        spCard.className = 'rounded-2xl p-4 border bg-notora-cream/10 border-notora-cream/30 flex items-center justify-between gap-3';
+        spDot.className = 'w-2.5 h-2.5 rounded-full bg-notora-cream';
+        spTitle.className = 'text-sm font-bold text-notora-cream';
+        spTitle.textContent = 'High-Res / Lossless';
+        spDesc.textContent = 'Lossless master stream decoded cleanly with standard OS audio mixer routing.';
+        spBadge.className = 'shrink-0 px-2.5 py-1 rounded-full text-[10px] font-mono font-semibold uppercase bg-notora-cream text-[#161513]';
+        spBadge.textContent = 'LOSSLESS';
+      } else {
+        spCard.className = 'rounded-2xl p-4 border bg-notora-coral/10 border-notora-coral/35 flex items-center justify-between gap-3';
+        spDot.className = 'w-2.5 h-2.5 rounded-full bg-notora-coral';
+        spTitle.className = 'text-sm font-bold text-notora-coral';
+        spTitle.textContent = 'Converted / Resampled';
+        spDesc.textContent = track.isLossy
+          ? 'Lossy perceptual source file detected (MP3) — original harmonics discarded during encoding.'
+          : t.hasDsp
+            ? 'Active DSP processing (EQ / Gain / Balance) alters bit-for-bit sample identity.'
+            : 'Sample rate conversion (SRC) or Bluetooth codec re-encoding active.';
+        spBadge.className = 'shrink-0 px-2.5 py-1 rounded-full text-[10px] font-mono font-semibold uppercase bg-notora-coral text-[#161513]';
+        spBadge.textContent = 'MODIFIED';
+      }
+
+      // Stage 1: FILE
+      const spFileTag = document.getElementById('spFileTag');
+      spFileTag.textContent = track.isLossy ? 'LOSSY SOURCE' : 'LOSSLESS MASTER';
+      spFileTag.className = `text-[10px] font-mono px-2 py-0.5 rounded ${
+        track.isLossy ? 'bg-notora-coral/15 text-notora-coral' : 'bg-notora-emerald/15 text-notora-emerald'
+      }`;
+      document.getElementById('spFilePrimary').textContent = track.isDsd
+        ? `${track.codec} • 2.8224 MHz • ${track.channels} • 1-bit PDM`
+        : `${track.codec} • ${formatSampleRate(track.sampleRate)} • ${track.channels} • ${track.bitDepth}-bit`;
+      document.getElementById('spFileSecondary').textContent = `${track.container} • ~${track.bitrate.toLocaleString()} kbps`;
+
+      // Stage 2: DECODING
+      if (track.isDsd) {
+        if (t.dsdMode === 'native' && t.device.dsdSupport && t.exclusiveDac) {
+          document.getElementById('spDecodeTag').textContent = 'Native 1-bit PDM';
+          document.getElementById('spDecodePrimary').textContent = 'DSD64 1-bit • 2.8224 MHz';
+          document.getElementById('spDecodeSecondary').textContent = 'Raw 1-bit Delta-Sigma stream forwarded directly without PCM conversion';
+        } else if (t.dsdMode === 'dop' && t.device.dsdSupport && t.exclusiveDac) {
+          document.getElementById('spDecodeTag').textContent = 'DoP v1.1 Encapsulated';
+          document.getElementById('spDecodePrimary').textContent = 'DSD64 over PCM • 24-bit / 176.4 kHz';
+          document.getElementById('spDecodeSecondary').textContent = 'Lossless 1-bit DSD markers packed inside 24-bit PCM frames';
+        } else {
+          document.getElementById('spDecodeTag').textContent = 'DSD → PCM Decimation';
+          document.getElementById('spDecodePrimary').textContent = 'DSD64 → PCM 24 bit / 88.2 kHz';
+          document.getElementById('spDecodeSecondary').textContent = '64-bit floating-point low-pass decimation filter active';
+        }
+      } else {
+        document.getElementById('spDecodeTag').textContent = '64-bit Float Core';
+        document.getElementById('spDecodePrimary').textContent = `PCM ${track.bitDepth} bit • ${formatSampleRate(track.sampleRate)}`;
+        document.getElementById('spDecodeSecondary').textContent = track.isLossy
+          ? 'Decoded from perceptual sub-band frames to linear PCM'
+          : 'Bit-exact linear PCM unpacked with zero quantization error';
+      }
+
+      // Stage 3: EFFECTS (DSP)
+      const flowDspNode = document.getElementById('flowDspNode');
+      const spDspTag = document.getElementById('spDspTag');
+      if (t.hasDsp) {
+        flowDspNode.textContent = '3.DSP ON';
+        flowDspNode.className = 'text-notora-coral font-semibold';
+        spDspTag.textContent = `${t.activeDspModules.length} Active`;
+        spDspTag.className = 'text-[10px] font-mono text-notora-coral';
+        document.getElementById('spDspPrimary').textContent = t.activeDspModules.join(' • ');
+        document.getElementById('spDspSecondary').textContent = 'WebAudio 64-bit BiquadFilterNode DSP active in signal chain';
+      } else {
+        flowDspNode.textContent = '3.BYPASS';
+        flowDspNode.className = 'text-notora-gold font-semibold';
+        spDspTag.textContent = 'Bypassed';
+        spDspTag.className = 'text-[10px] font-mono text-notora-emerald';
+        document.getElementById('spDspPrimary').textContent = 'None active (Bit-Perfect Bypass)';
+        document.getElementById('spDspSecondary').textContent = 'Equalizer, Pre-Amp, Balance & ReplayGain disengaged';
+      }
+
+      // Stage 4: OUTPUT
+      document.getElementById('spOutputTag').textContent = t.exclusiveDac && state.settings.outputDevice !== 'monitors'
+        ? 'Exclusive USB HAL'
+        : 'Shared OS Mixer';
+      document.getElementById('spOutputPrimary').textContent = t.outBitDepth === 1
+        ? `USB Direct • Native DSD64 • 2.8224 MHz`
+        : `${t.exclusiveDac && state.settings.outputDevice !== 'monitors' ? 'USB Direct' : 'OS Mixer'} • PCM ${t.outBitDepth} bit • ${formatSampleRate(t.outSampleRate)}`;
+      const spOutSec = document.getElementById('spOutputSecondary');
+      spOutSec.textContent = t.resampleReason;
+      spOutSec.className = `text-xs mt-0.5 ${t.resampled ? 'text-notora-coral' : 'text-notora-emerald'}`;
+
+      // Stage 5: DEVICE
+      document.getElementById('spDevicePrimary').textContent = t.device.name;
+      document.getElementById('spDeviceSecondary').textContent = t.device.desc;
+
+      // Quick bit-perfect button inside Sound Path
+      const quickBpBtn = document.getElementById('spQuickBitPerfectBtn');
+      if (t.statusType === 'bit-perfect') {
+        quickBpBtn.textContent = '✓ Bit-Perfect Engaged';
+        quickBpBtn.className = 'flex-1 py-2.5 px-4 rounded-2xl bg-notora-emerald/20 border border-notora-emerald/40 text-notora-emerald font-semibold text-xs transition';
+      } else {
+        quickBpBtn.textContent = 'Restore Bit-Perfect Bypass';
+        quickBpBtn.className = 'flex-1 py-2.5 px-4 rounded-2xl bg-notora-gold hover:bg-notora-goldHover text-[#161513] font-semibold text-xs transition';
+      }
+    }
+
+    function toggleBitPerfectQuick() {
+      state.settings.exclusiveDac = true;
+      state.settings.eqEnabled = false;
+      state.settings.replayGain = false;
+      if (state.settings.outputDevice === 'monitors' || state.settings.outputDevice === 'ldac') {
+        state.settings.outputDevice = 'fiio';
+        document.getElementById('outputDeviceSelect').value = 'fiio';
+      }
+      audioEngine.applyDspSettings();
+      syncSettingsUI();
+      updateTelemetryUI();
+      showToast('Bit-Perfect Direct Path restored (DSP bypassed, Exclusive USB DAC locked)');
+    }
+
+    // =========================================================================
+    // 5. PLAYBACK TRANSPORT & PROGRESS LOOP
+    // =========================================================================
+    function getCurrentTrack() {
+      return state.tracks[state.currentTrackIndex] || state.tracks[0];
+    }
+
+    function loadTrack(index, autoPlay = true) {
+      if (index < 0 || index >= state.tracks.length) return;
+      state.currentTrackIndex = index;
+      state.currentTime = 0;
+      const track = getCurrentTrack();
+      track.recent = true;
+
+      renderPlayerMetadata();
+      updateTelemetryUI();
+      renderLibraryContent();
+      updateHomeStats();
+
+      if (autoPlay) {
+        state.isPlaying = true;
+        audioEngine.startPlayback(track);
+      } else {
+        state.isPlaying = false;
+        audioEngine.stopAllSources();
+      }
+      updatePlayStateIcons();
+    }
+
+    function togglePlayPause() {
+      const track = getCurrentTrack();
+      if (state.isPlaying) {
+        state.isPlaying = false;
+        audioEngine.stopAllSources();
+      } else {
+        state.isPlaying = true;
+        audioEngine.startPlayback(track);
+      }
+      updatePlayStateIcons();
+    }
+
+    function prevTrack() {
+      if (state.currentTime > 4) {
+        audioEngine.seek(0);
+        return;
+      }
+      const prevIdx = (state.currentTrackIndex - 1 + state.tracks.length) % state.tracks.length;
+      loadTrack(prevIdx, true);
+    }
+
+    function nextTrack() {
+      let nextIdx;
+      if (state.shuffle && state.tracks.length > 1) {
+        do {
+          nextIdx = Math.floor(Math.random() * state.tracks.length);
+        } while (nextIdx === state.currentTrackIndex);
+      } else {
+        nextIdx = (state.currentTrackIndex + 1) % state.tracks.length;
+      }
+      loadTrack(nextIdx, true);
+    }
+
+    function handleTrackEnded() {
+      if (state.repeatMode === 'one') {
+        audioEngine.seek(0);
+        audioEngine.startPlayback(getCurrentTrack());
+        return;
+      }
+      if (state.repeatMode === 'off' && state.currentTrackIndex === state.tracks.length - 1 && !state.shuffle) {
+        state.isPlaying = false;
+        audioEngine.stopAllSources();
+        updatePlayStateIcons();
+        return;
+      }
+      nextTrack();
+    }
+
+    function toggleShuffle() {
+      state.shuffle = !state.shuffle;
+      const btn = document.getElementById('btnShuffle');
+      btn.className = `w-10 h-10 rounded-full flex items-center justify-center transition ${
+        state.shuffle ? 'text-notora-gold bg-notora-gold/15' : 'text-notora-muted hover:text-notora-cream'
+      }`;
+      showToast(`Shuffle ${state.shuffle ? 'enabled' : 'disabled'}`);
+    }
+
+    function cycleRepeat() {
+      const modes = ['off', 'all', 'one'];
+      state.repeatMode = modes[(modes.indexOf(state.repeatMode) + 1) % modes.length];
+      const btn = document.getElementById('btnRepeat');
+      const badge = document.getElementById('repeatOneBadge');
+      btn.className = `relative w-10 h-10 rounded-full flex items-center justify-center transition ${
+        state.repeatMode !== 'off' ? 'text-notora-gold bg-notora-gold/15' : 'text-notora-muted hover:text-notora-cream'
+      }`;
+      badge.classList.toggle('hidden', state.repeatMode !== 'one');
+      showToast(`Repeat: ${state.repeatMode.toUpperCase()}`);
+    }
+
+    function toggleCurrentFavorite() {
+      const track = getCurrentTrack();
+      track.favorite = !track.favorite;
+      renderPlayerMetadata();
+      renderLibraryContent();
+      updateHomeStats();
+      showToast(track.favorite ? `Added "${track.title}" to Favorites` : `Removed from Favorites`);
+    }
+
+    function updatePlayStateIcons() {
+      const pauseSvg = `<svg class="w-4 h-4 fill-current" viewBox="0 0 24 24"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>`;
+      const playSvg = `<svg class="w-4 h-4 fill-current ml-0.5" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>`;
+      const npPauseSvg = `<svg class="w-7 h-7 fill-current" viewBox="0 0 24 24"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>`;
+      const npPlaySvg = `<svg class="w-7 h-7 fill-current ml-0.5" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>`;
+
+      document.getElementById('miniPlayBtn').innerHTML = state.isPlaying ? pauseSvg : playSvg;
+      document.getElementById('npPlayBtn').innerHTML = state.isPlaying ? npPauseSvg : npPlaySvg;
+
+      const miniVinyl = document.getElementById('miniVinylArt');
+      const npVinyl = document.getElementById('npVinylDisc');
+      if (state.isPlaying) {
+        miniVinyl.classList.remove('vinyl-paused');
+        npVinyl.classList.remove('vinyl-paused');
+      } else {
+        miniVinyl.classList.add('vinyl-paused');
+        npVinyl.classList.add('vinyl-paused');
+      }
+    }
+
+    function renderPlayerMetadata() {
+      const track = getCurrentTrack();
+      document.getElementById('miniTitle').textContent = track.title;
+      document.getElementById('miniArtist').textContent = track.artist;
+      document.getElementById('miniCodecTag').textContent = track.codec;
+      document.getElementById('miniVinylArt').innerHTML = `<img src="${track.cover}" alt="" class="w-full h-full object-cover" />`;
+
+      document.getElementById('npAlbumName').textContent = track.album;
+      document.getElementById('npTitle').textContent = track.title;
+      document.getElementById('npArtist').textContent = track.artist;
+      document.getElementById('npCenterArt').innerHTML = `<img src="${track.cover}" alt="" class="w-full h-full object-cover" />`;
+      document.getElementById('npTotalTime').textContent = formatDuration(track.duration);
+
+      const heartFilled = `<svg class="w-5 h-5 fill-current text-notora-gold" viewBox="0 0 24 24"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>`;
+      const heartOutline = `<svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4.318 6.318a4.5 4.5 0 000 6.364L12 20.364l7.682-7.682a4.5 4.5 0 00-6.364-6.364L12 7.636l-1.318-1.318a4.5 4.5 0 00-6.364 0z"/></svg>`;
+      document.getElementById('miniFavBtn').innerHTML = track.favorite ? heartFilled : heartOutline;
+      document.getElementById('npFavBtn').innerHTML = track.favorite ? heartFilled : heartOutline;
+
+      drawWaveform();
+    }
+
+    // =========================================================================
+    // 6. 60FPS ANIMATION LOOP: PROGRESS, WAVEFORM & FFT SPECTRUM / OSCILLOSCOPE
+    // =========================================================================
+    function toggleVisualizerMode() {
+      state.visualizerMode = state.visualizerMode === 'spectrum' ? 'oscilloscope' : 'spectrum';
+      document.getElementById('visModeBtn').textContent =
+        state.visualizerMode === 'spectrum' ? 'Mode: Spectrum' : 'Mode: Oscilloscope';
+    }
+
+    function drawWaveform() {
+      const canvas = document.getElementById('waveformCanvas');
+      if (!canvas) return;
+      const dpr = window.devicePixelRatio || 1;
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) return;
+
+      if (canvas.width !== Math.round(rect.width * dpr) || canvas.height !== Math.round(rect.height * dpr)) {
+        canvas.width = Math.round(rect.width * dpr);
+        canvas.height = Math.round(rect.height * dpr);
+      }
+
+      const ctx = canvas.getContext('2d');
+      ctx.save();
+      ctx.scale(dpr, dpr);
+      ctx.clearRect(0, 0, rect.width, rect.height);
+
+      const track = getCurrentTrack();
+      const peaks = track.peaks || generateWaveformPeaks(1);
+      const progress = track.duration > 0 ? Math.min(1, state.currentTime / track.duration) : 0;
+
+      const barCount = peaks.length;
+      const gap = 2;
+      const barWidth = Math.max(2, (rect.width - (barCount - 1) * gap) / barCount);
+
+      for (let i = 0; i < barCount; i++) {
+        const x = i * (barWidth + gap);
+        const barH = Math.max(4, peaks[i] * (rect.height - 4));
+        const y = (rect.height - barH) / 2;
+        const barProgress = i / barCount;
+
+        ctx.fillStyle = barProgress <= progress ? '#D4A359' : '#353029';
+        ctx.beginPath();
+        ctx.roundRect(x, y, barWidth, barH, 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    function drawLiveVisualizer() {
+      const canvas = document.getElementById('visualizerCanvas');
+      if (!canvas) return;
+      const dpr = window.devicePixelRatio || 1;
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) return;
+
+      if (canvas.width !== Math.round(rect.width * dpr) || canvas.height !== Math.round(rect.height * dpr)) {
+        canvas.width = Math.round(rect.width * dpr);
+        canvas.height = Math.round(rect.height * dpr);
+      }
+
+      const ctx = canvas.getContext('2d');
+      ctx.save();
+      ctx.scale(dpr, dpr);
+      ctx.clearRect(0, 0, rect.width, rect.height);
+
+      if (state.visualizerMode === 'oscilloscope') {
+        // Real-time Time-Domain Oscilloscope
+        ctx.lineWidth = 1.8;
+        ctx.strokeStyle = '#D4A359';
+        ctx.beginPath();
+
+        if (audioEngine.analyser && state.isPlaying) {
+          const bufferLen = audioEngine.analyser.fftSize;
+          const dataArray = new Uint8Array(bufferLen);
+          audioEngine.analyser.getByteTimeDomainData(dataArray);
+          const sliceWidth = rect.width / bufferLen;
+          let x = 0;
+          for (let i = 0; i < bufferLen; i += 4) {
+            const v = dataArray[i] / 128.0;
+            const y = (v * rect.height) / 2;
+            if (i === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+            x += sliceWidth * 4;
+          }
+        } else {
+          ctx.moveTo(0, rect.height / 2);
+          ctx.lineTo(rect.width, rect.height / 2);
+        }
+        ctx.stroke();
+      } else {
+        // Logarithmic 20Hz - 20kHz FFT Spectrum Analyzer
+        const bars = 48;
+        const gap = 2;
+        const barW = (rect.width - (bars - 1) * gap) / bars;
+
+        let freqData = null;
+        if (audioEngine.analyser && state.isPlaying) {
+          freqData = new Uint8Array(audioEngine.analyser.frequencyBinCount);
+          audioEngine.analyser.getByteFrequencyData(freqData);
+        }
+
+        for (let i = 0; i < bars; i++) {
+          let magnitude = 0.06;
+          if (freqData) {
+            // Logarithmic mapping from 20Hz to 20kHz
+            const minLog = Math.log10(20);
+            const maxLog = Math.log10(20000);
+            const freq = Math.pow(10, minLog + (i / bars) * (maxLog - minLog));
+            const nyquist = (audioEngine.ctx?.sampleRate || 48000) / 2;
+            const bin = Math.min(freqData.length - 1, Math.floor((freq / nyquist) * freqData.length));
+            magnitude = Math.max(0.06, freqData[bin] / 255);
+          }
+          const h = Math.max(3, magnitude * (rect.height - 2));
+          const x = i * (barW + gap);
+          const y = rect.height - h;
+
+          const grad = ctx.createLinearGradient(0, y, 0, rect.height);
+          grad.addColorStop(0, '#E2B46B');
+          grad.addColorStop(1, 'rgba(212, 163, 89, 0.25)');
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.roundRect(x, y, barW, h, 2);
+          ctx.fill();
+        }
+      }
+      ctx.restore();
+    }
+
+    function animationLoop(now) {
+      if (state.isPlaying) {
+        const track = getCurrentTrack();
+        if (audioEngine.isUsingFile && audioEngine.htmlAudio) {
+          state.currentTime = audioEngine.htmlAudio.currentTime || 0;
+        } else {
+          const dt = audioEngine.lastTickTime ? (now - audioEngine.lastTickTime) / 1000 : 0.016;
+          state.currentTime += dt;
+          if (state.currentTime >= track.duration) {
+            handleTrackEnded();
+          }
+        }
+        audioEngine.lastTickTime = now;
+
+        // Update time labels & circular mini-player SVG ring
+        document.getElementById('npCurrentTime').textContent = formatDuration(state.currentTime);
+        const pct = track.duration > 0 ? Math.min(1, state.currentTime / track.duration) : 0;
+        const circumference = 125.66;
+        document.getElementById('miniProgressRing').style.strokeDashoffset = (circumference * (1 - pct)).toFixed(2);
+      }
+
+      drawWaveform();
+      drawLiveVisualizer();
+      requestAnimationFrame(animationLoop);
+    }
+
+    // Waveform click/touch scrubbing
+    function setupWaveformScrubbing() {
+      const container = document.getElementById('waveformScrubContainer');
+      const handleScrub = (clientX) => {
+        const rect = container.getBoundingClientRect();
+        const pct = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+        const track = getCurrentTrack();
+        audioEngine.seek(pct * track.duration);
+        document.getElementById('npCurrentTime').textContent = formatDuration(state.currentTime);
+        drawWaveform();
+      };
+      container.addEventListener('click', (e) => handleScrub(e.clientX));
+      container.addEventListener('touchstart', (e) => {
+        if (e.touches[0]) handleScrub(e.touches[0].clientX);
+      }, { passive: true });
+    }
+
+    // =========================================================================
+    // 7. LOCAL AUDIO FILE INGESTION & .M3U IMPORT / EXPORT
+    // =========================================================================
+    function triggerAudioImport() {
+      document.getElementById('audioFileInput').click();
+    }
+
+    function triggerM3UImport() {
+      document.getElementById('m3uFileInput').click();
+    }
+
+    async function ingestAudioFiles(fileList) {
+      const files = Array.from(fileList);
+      if (!files.length) return;
+      let addedCount = 0;
+
+      for (const file of files) {
+        const ext = file.name.split('.').pop().toUpperCase();
+        const supported = ['FLAC', 'WAV', 'AIFF', 'AIF', 'DSF', 'DFF', 'APE', 'MP3', 'M4A', 'AAC', 'OGG', 'OPUS', 'WMA'];
+        if (!file.type.startsWith('audio/') && !supported.includes(ext)) continue;
+
+        const objectUrl = URL.createObjectURL(file);
+        const baseName = file.name.replace(/\.[^/.]+$/, '');
+        const parts = baseName.split(' - ');
+        const artist = parts.length > 1 ? parts[0].trim() : 'Local Audio File';
+        const title = parts.length > 1 ? parts.slice(1).join(' - ').trim() : baseName;
+
+        // Probe duration using temporary Audio element
+        const duration = await new Promise((resolve) => {
+          const tempAudio = new Audio(objectUrl);
+          tempAudio.addEventListener('loadedmetadata', () => {
+            resolve(isFinite(tempAudio.duration) && tempAudio.duration > 0 ? Math.round(tempAudio.duration) : 180);
+          });
+          tempAudio.addEventListener('error', () => resolve(180));
+        });
+
+        const isLossless = ['FLAC', 'WAV', 'AIFF', 'AIF', 'DSF', 'DFF', 'APE', 'ALAC'].includes(ext);
+        const estBitrate = Math.round((file.size * 8) / Math.max(1, duration) / 1000);
+
+        const newTrack = {
+          id: `local-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          title,
+          artist,
+          album: 'Imported Hi-Res Storage',
+          codec: ext || 'AUDIO',
+          container: `Local ${ext} File (${(file.size / (1024 * 1024)).toFixed(1)} MB)`,
+          sampleRate: isLossless ? 96000 : 44100,
+          bitDepth: isLossless ? 24 : 16,
+          bitrate: estBitrate || (isLossless ? 2400 : 320),
+          channels: 'Stereo',
+          isLossy: !isLossless,
+          isDsd: ['DSF', 'DFF'].includes(ext),
+          duration,
+          era: '2020s',
+          mood: 'Reference Mastering',
+          folder: '/Music/Imported/',
+          favorite: false,
+          recent: true,
+          rediscover: false,
+          objectUrl,
+          cover: createProceduralCover('#2F2821', '#161513', '#D4A359', `loc${addedCount}`),
+          peaks: generateWaveformPeaks(file.size % 99 + 7)
+        };
+
+        state.tracks.unshift(newTrack);
+        addedCount++;
+      }
+
+      if (addedCount > 0) {
+        updateHomeStats();
+        renderLibraryContent();
+        loadTrack(0, true);
+        showToast(`Imported & playing ${addedCount} audio file${addedCount > 1 ? 's' : ''}`);
+      } else {
+        showToast('No supported audio files detected');
+      }
+    }
+
+    function exportPlaylistM3U(playlistId) {
+      const pl = state.playlists.find(p => p.id === playlistId);
+      if (!pl) return;
+      const lines = ['#EXTM3U', `#PLAYLIST:${pl.name}`];
+      pl.trackIds.forEach(tid => {
+        const trk = state.tracks.find(t => t.id === tid);
+        if (trk) {
+          lines.push(`#EXTINF:${trk.duration},${trk.artist} - ${trk.title}`);
+          lines.push(`${trk.folder}${trk.artist} - ${trk.title}.${trk.codec.toLowerCase()}`);
+        }
+      });
+      const blob = new Blob([lines.join('\n')], { type: 'audio/x-mpegurl;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${pl.name.replace(/\s+/g, '_')}.m3u8`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast(`Exported "${pl.name}.m3u8"`);
+    }
+
+    function handleM3UFileImport(file) {
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        const text = e.target.result || '';
+        const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+        let plName = file.name.replace(/\.[^/.]+$/, '');
+        const matchedIds = [];
+
+        lines.forEach(line => {
+          if (line.startsWith('#PLAYLIST:')) {
+            plName = line.replace('#PLAYLIST:', '').trim();
+          } else if (!line.startsWith('#')) {
+            const lower = line.toLowerCase();
+            const found = state.tracks.find(t =>
+              lower.includes(t.title.toLowerCase()) || lower.includes(t.id.toLowerCase())
+            );
+            if (found && !matchedIds.includes(found.id)) {
+              matchedIds.push(found.id);
+            }
+          }
+        });
+
+        const newPl = {
+          id: `pl-${Date.now()}`,
+          name: plName,
+          trackIds: matchedIds.length ? matchedIds : [state.tracks[0].id, state.tracks[1].id]
+        };
+        state.playlists.push(newPl);
+        state.activePlaylistId = newPl.id;
+        switchTab('playlists');
+        renderPlaylistsView();
+        showToast(`Imported .M3U playlist "${plName}" (${newPl.trackIds.length} tracks)`);
+      };
+      reader.readAsText(file);
+    }
+
+    // =========================================================================
+    // 8. UI RENDERING: HOME, LIBRARY, PLAYLISTS & SETTINGS
+    // =========================================================================
+    function updateHomeStats() {
+      const total = state.tracks.length;
+      const losslessCount = state.tracks.filter(t => !t.isLossy).length;
+      const ratio = total > 0 ? Math.round((losslessCount / total) * 100) : 100;
+
+      document.getElementById('statTotalTracks').textContent = `${total} Track${total === 1 ? '' : 's'}`;
+      document.getElementById('statLosslessRatio').textContent = `${ratio}% Lossless`;
+
+      const favCount = state.tracks.filter(t => t.favorite).length;
+      const recCount = state.tracks.filter(t => t.recent).length;
+      const redCount = state.tracks.filter(t => t.rediscover).length;
+
+      document.getElementById('smartFavCount').textContent = `${favCount} tracks`;
+      document.getElementById('smartRecentCount').textContent = `${recCount} tracks`;
+      document.getElementById('smartRediscoverCount').textContent = `${redCount} gems`;
+
+      const featured = state.tracks[0];
+      if (featured) {
+        document.getElementById('featuredTitle').textContent = featured.title;
+        document.getElementById('featuredArtist').textContent = `${featured.artist} • ${featured.album}`;
+        document.getElementById('featuredArt').innerHTML = `<img src="${featured.cover}" alt="" class="w-full h-full object-cover" />`;
+        document.getElementById('featuredSpec').textContent = featured.isDsd
+          ? 'DSD64 • 2.8 MHz'
+          : `${featured.codec} • ${featured.bitDepth}/${(featured.sampleRate / 1000).toFixed(0)}`;
+      }
+    }
+
+    function playFeaturedTrack() {
+      loadTrack(0, true);
+      openNowPlaying();
+    }
+
+    function filterLibraryBySmart(type) {
+      const labels = {
+        favorites: 'All-time Favorites',
+        recent: 'Playing Lately',
+        rediscover: 'To Rediscover'
+      };
+      state.libraryFilter = { type: 'smart', value: type, label: labels[type] };
+      switchTab('library');
+      setLibrarySubTab('songs');
+    }
+
+    function filterLibraryByTag(type, value) {
+      state.libraryFilter = { type, value, label: `${type === 'era' ? 'Era' : 'Mood'}: ${value}` };
+      switchTab('library');
+      setLibrarySubTab('songs');
+    }
+
+    function clearLibraryFilters() {
+      state.libraryFilter = null;
+      document.getElementById('librarySearchInput').value = '';
+      renderLibraryContent();
+    }
+
+    function setLibrarySubTab(subTab) {
+      state.librarySubTab = subTab;
+      document.querySelectorAll('.lib-subtab').forEach(btn => {
+        const active = btn.id === `subtab-${subTab}`;
+        btn.className = `lib-subtab py-1.5 rounded-full text-xs transition ${
+          active ? 'bg-notora-gold text-[#161513] font-semibold' : 'text-notora-muted hover:text-notora-cream font-medium'
+        }`;
+      });
+      renderLibraryContent();
+    }
+
+    function renderLibraryContent() {
+      const container = document.getElementById('libraryContent');
+      const query = (document.getElementById('librarySearchInput').value || '').trim().toLowerCase();
+      const banner = document.getElementById('activeFilterBanner');
+      const clearBtn = document.getElementById('clearSearchBtn');
+
+      clearBtn.classList.toggle('hidden', !query);
+
+      if (state.libraryFilter) {
+        banner.classList.remove('hidden');
+        document.getElementById('activeFilterLabel').textContent = `Filtered by: ${state.libraryFilter.label}`;
+      } else {
+        banner.classList.add('hidden');
+      }
+
+      // Apply search + active filter
+      let filtered = state.tracks.filter(t => {
+        if (state.libraryFilter) {
+          const { type, value } = state.libraryFilter;
+          if (type === 'smart' && !t[value]) return false;
+          if (type === 'era' && t.era !== value) return false;
+          if (type === 'mood' && t.mood !== value) return false;
+          if (type === 'folder' && !t.folder.startsWith(value)) return false;
+        }
+        if (query) {
+          const hay = `${t.title} ${t.artist} ${t.album} ${t.codec} ${t.sampleRate / 1000}khz ${t.era} ${t.mood}`.toLowerCase();
+          if (!hay.includes(query)) return false;
+        }
+        return true;
+      });
+
+      if (state.librarySubTab === 'songs') {
+        if (filtered.length === 0) {
+          container.innerHTML = `<div class="bg-notora-card border border-notora-border rounded-2xl p-6 text-center text-xs text-notora-muted">No matching tracks found in library.</div>`;
+          return;
+        }
+        container.innerHTML = filtered.map(track => {
+          const realIdx = state.tracks.findIndex(x => x.id === track.id);
+          const isCurrent = realIdx === state.currentTrackIndex;
+          const specLabel = track.isDsd
+            ? 'DSD64'
+            : `${track.codec} ${track.bitDepth}/${Math.round(track.sampleRate / 1000)}`;
+
+          return `
+            <div onclick="loadTrack(${realIdx}, true)" class="group cursor-pointer bg-notora-card hover:bg-notora-elevated border ${isCurrent ? 'border-notora-gold/60' : 'border-notora-border'} rounded-2xl p-3 flex items-center justify-between gap-3 transition">
+              <div class="flex items-center gap-3 min-w-0">
+                <div class="relative w-11 h-11 rounded-xl overflow-hidden shrink-0 border border-white/10">
+                  <img src="${track.cover}" alt="" class="w-full h-full object-cover" />
+                  ${isCurrent && state.isPlaying ? `<div class="absolute inset-0 bg-black/45 flex items-center justify-center"><span class="w-2.5 h-2.5 rounded-full bg-notora-gold animate-ping"></span></div>` : ''}
+                </div>
+                <div class="min-w-0">
+                  <div class="text-sm font-semibold ${isCurrent ? 'text-notora-gold' : 'text-notora-cream'} truncate">${track.title}</div>
+                  <div class="text-xs text-notora-muted truncate">${track.artist}</div>
+                </div>
+              </div>
+              <div class="flex items-center gap-2 shrink-0" onclick="event.stopPropagation()">
+                <span class="text-[10px] font-mono px-2 py-0.5 rounded-md ${track.isLossy ? 'bg-notora-coral/15 text-notora-coral' : 'bg-notora-bg text-notora-muted'} border border-notora-border">${specLabel}</span>
+                <button onclick="openAddToPlaylistModal(${realIdx})" title="Add to Playlist" class="w-8 h-8 rounded-full hover:bg-white/5 flex items-center justify-center text-notora-muted hover:text-notora-cream transition">
+                  +
+                </button>
+              </div>
+            </div>
+          `;
+        }).join('');
+      } else if (state.librarySubTab === 'albums') {
+        const albumsMap = {};
+        filtered.forEach(t => {
+          if (!albumsMap[t.album]) albumsMap[t.album] = { album: t.album, artist: t.artist, cover: t.cover, tracks: [] };
+          albumsMap[t.album].tracks.push(t);
+        });
+        const albums = Object.values(albumsMap);
+        container.innerHTML = `<div class="grid grid-cols-2 gap-3">` + albums.map(al => {
+          const firstIdx = state.tracks.findIndex(x => x.id === al.tracks[0].id);
+          return `
+            <div onclick="loadTrack(${firstIdx}, true)" class="cursor-pointer bg-notora-card hover:bg-notora-elevated border border-notora-border rounded-2xl p-3 space-y-2.5 transition">
+              <div class="aspect-square w-full rounded-xl overflow-hidden border border-white/10">
+                <img src="${al.cover}" alt="" class="w-full h-full object-cover" />
+              </div>
+              <div>
+                <div class="text-xs font-semibold text-notora-cream truncate">${al.album}</div>
+                <div class="text-[11px] text-notora-muted truncate">${al.artist}</div>
+                <div class="text-[10px] font-mono text-notora-gold mt-1">${al.tracks.length} Master Track${al.tracks.length > 1 ? 's' : ''}</div>
+              </div>
+            </div>
+          `;
+        }).join('') + `</div>`;
+      } else if (state.librarySubTab === 'artists') {
+        const artistsMap = {};
+        filtered.forEach(t => {
+          if (!artistsMap[t.artist]) artistsMap[t.artist] = { artist: t.artist, cover: t.cover, count: 0, firstId: t.id };
+          artistsMap[t.artist].count++;
+        });
+        const artists = Object.values(artistsMap);
+        container.innerHTML = artists.map(ar => {
+          const firstIdx = state.tracks.findIndex(x => x.id === ar.firstId);
+          return `
+            <div onclick="loadTrack(${firstIdx}, true)" class="cursor-pointer bg-notora-card hover:bg-notora-elevated border border-notora-border rounded-2xl p-3.5 flex items-center justify-between transition">
+              <div class="flex items-center gap-3">
+                <img src="${ar.cover}" alt="" class="w-11 h-11 rounded-full object-cover border border-notora-gold/30" />
+                <div>
+                  <div class="text-sm font-semibold text-notora-cream">${ar.artist}</div>
+                  <div class="text-xs text-notora-muted">${ar.count} High-Res Release${ar.count > 1 ? 's' : ''}</div>
+                </div>
+              </div>
+              <span class="text-xs font-mono text-notora-gold">Play →</span>
+            </div>
+          `;
+        }).join('');
+      } else if (state.librarySubTab === 'folders') {
+        const folders = [
+          { path: '/Music/Hi-Res FLAC/', desc: '24-bit / 88.2–384 kHz Studio Masters' },
+          { path: '/Music/DSD Masters/', desc: '1-bit DSD64 / DSF Direct Transfers' },
+          { path: '/Music/Compressed Archive/', desc: 'Legacy 320 kbps MP3 Rip Collection' },
+          { path: '/Music/Imported/', desc: 'User Local Session Files' }
+        ];
+        container.innerHTML = folders.map(f => {
+          const count = state.tracks.filter(t => t.folder.startsWith(f.path)).length;
+          return `
+            <div onclick="filterLibraryByTag('folder', '${f.path}')" class="cursor-pointer bg-notora-card hover:bg-notora-elevated border border-notora-border rounded-2xl p-3.5 flex items-center justify-between transition">
+              <div class="flex items-center gap-3 min-w-0">
+                <div class="w-10 h-10 rounded-xl bg-notora-gold/15 text-notora-gold flex items-center justify-center shrink-0">
+                  <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z"/></svg>
+                </div>
+                <div class="min-w-0">
+                  <div class="text-xs sm:text-sm font-mono font-semibold text-notora-cream truncate">${f.path}</div>
+                  <div class="text-[11px] text-notora-muted truncate">${f.desc}</div>
+                </div>
+              </div>
+              <span class="shrink-0 text-xs font-mono text-notora-gold bg-notora-bg px-2.5 py-1 rounded-full border border-notora-border">${count}</span>
+            </div>
+          `;
+        }).join('');
+      }
+    }
+
+    // =========================================================================
+    // 9. PLAYLISTS MANAGEMENT (CRUD, REORDER, .M3U EXPORT)
+    // =========================================================================
+    function renderPlaylistsView() {
+      const pillsRow = document.getElementById('playlistPillsRow');
+      const card = document.getElementById('activePlaylistCard');
+
+      if (!state.playlists.length) {
+        state.playlists.push({ id: 'pl-default', name: 'Audiophile Queue', trackIds: [state.tracks[0].id] });
+      }
+      if (!state.playlists.some(p => p.id === state.activePlaylistId)) {
+        state.activePlaylistId = state.playlists[0].id;
+      }
+
+      pillsRow.innerHTML = state.playlists.map(pl => {
+        const active = pl.id === state.activePlaylistId;
+        return `
+          <button onclick="selectPlaylist('${pl.id}')" class="shrink-0 px-4 py-2 rounded-full text-xs font-medium transition border ${
+            active ? 'bg-notora-gold text-[#161513] border-notora-gold font-semibold' : 'bg-notora-card text-notora-muted border-notora-border hover:text-notora-cream'
+          }">
+            ${pl.name} (${pl.trackIds.length})
+          </button>
+        `;
+      }).join('');
+
+      const activePl = state.playlists.find(p => p.id === state.activePlaylistId);
+      const plTracks = activePl.trackIds.map(id => state.tracks.find(t => t.id === id)).filter(Boolean);
+
+      card.innerHTML = `
+        <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-notora-border">
+          <div>
+            <h2 class="text-base font-bold text-notora-cream">${activePl.name}</h2>
+            <p class="text-xs font-mono text-notora-muted">${plTracks.length} track${plTracks.length === 1 ? '' : 's'}</p>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <button onclick="playPlaylist('${activePl.id}')" class="px-3 py-1.5 rounded-full bg-notora-gold text-[#161513] font-semibold text-xs">
+              ▶ Play All
+            </button>
+            <button onclick="exportPlaylistM3U('${activePl.id}')" class="px-2.5 py-1.5 rounded-full bg-notora-bg border border-notora-border text-[11px] font-mono text-notora-cream hover:border-notora-gold/50">
+              Export .M3U8
+            </button>
+            <button onclick="openRenamePlaylistModal('${activePl.id}')" title="Rename" class="w-8 h-8 rounded-full bg-notora-bg border border-notora-border text-xs text-notora-muted hover:text-notora-cream">
+              ✎
+            </button>
+            ${state.playlists.length > 1 ? `<button onclick="deletePlaylist('${activePl.id}')" title="Delete" class="w-8 h-8 rounded-full bg-notora-bg border border-notora-border text-xs text-notora-coral hover:bg-notora-coral/15">✕</button>` : ''}
+          </div>
+        </div>
+        <div class="space-y-2">
+          ${plTracks.length === 0
+            ? `<div class="py-6 text-center text-xs text-notora-muted">Playlist is empty. Tap <span class="font-mono text-notora-gold">+</span> on any track in Library or Now Playing to add.</div>`
+            : plTracks.map((trk, idx) => {
+                const libIdx = state.tracks.findIndex(x => x.id === trk.id);
+                return `
+                  <div class="bg-notora-bg/80 border border-notora-border rounded-2xl p-2.5 flex items-center justify-between gap-2">
+                    <div onclick="loadTrack(${libIdx}, true)" class="cursor-pointer flex items-center gap-2.5 min-w-0 flex-1">
+                      <span class="text-[11px] font-mono text-notora-dim w-4 text-center">${idx + 1}</span>
+                      <img src="${trk.cover}" alt="" class="w-9 h-9 rounded-lg object-cover shrink-0" />
+                      <div class="min-w-0">
+                        <div class="text-xs font-semibold text-notora-cream truncate">${trk.title}</div>
+                        <div class="text-[11px] text-notora-muted truncate">${trk.artist} • ${trk.codec}</div>
+                      </div>
+                    </div>
+                    <div class="flex items-center gap-1 shrink-0">
+                      <button onclick="movePlaylistTrack('${activePl.id}', ${idx}, -1)" ${idx === 0 ? 'disabled' : ''} class="w-7 h-7 rounded-lg bg-notora-card text-xs text-notora-muted hover:text-notora-cream disabled:opacity-30">↑</button>
+                      <button onclick="movePlaylistTrack('${activePl.id}', ${idx}, 1)" ${idx === plTracks.length - 1 ? 'disabled' : ''} class="w-7 h-7 rounded-lg bg-notora-card text-xs text-notora-muted hover:text-notora-cream disabled:opacity-30">↓</button>
+                      <button onclick="removeTrackFromPlaylist('${activePl.id}', ${idx})" class="w-7 h-7 rounded-lg bg-notora-card text-xs text-notora-coral hover:bg-notora-coral/15">×</button>
+                    </div>
+                  </div>
+                `;
+              }).join('')
+          }
+        </div>
+      `;
+    }
+
+    function selectPlaylist(id) {
+      state.activePlaylistId = id;
+      renderPlaylistsView();
+    }
+
+    function playPlaylist(id) {
+      const pl = state.playlists.find(p => p.id === id);
+      if (!pl || !pl.trackIds.length) return;
+      const idx = state.tracks.findIndex(t => t.id === pl.trackIds[0]);
+      if (idx >= 0) loadTrack(idx, true);
+    }
+
+    function movePlaylistTrack(plId, idx, dir) {
+      const pl = state.playlists.find(p => p.id === plId);
+      if (!pl) return;
+      const target = idx + dir;
+      if (target < 0 || target >= pl.trackIds.length) return;
+      const tmp = pl.trackIds[idx];
+      pl.trackIds[idx] = pl.trackIds[target];
+      pl.trackIds[target] = tmp;
+      renderPlaylistsView();
+    }
+
+    function removeTrackFromPlaylist(plId, idx) {
+      const pl = state.playlists.find(p => p.id === plId);
+      if (!pl) return;
+      pl.trackIds.splice(idx, 1);
+      renderPlaylistsView();
+    }
+
+    function deletePlaylist(plId) {
+      state.playlists = state.playlists.filter(p => p.id !== plId);
+      renderPlaylistsView();
+      showToast('Playlist deleted');
+    }
+
+    function openCreatePlaylistModal() {
+      document.getElementById('playlistModalTitle').textContent = 'Create New Playlist';
+      document.getElementById('playlistModalBody').innerHTML = `
+        <input id="newPlaylistNameInput" type="text" placeholder="e.g., DSD Reference Masters" class="w-full bg-notora-bg border border-notora-border focus:border-notora-gold rounded-2xl px-3.5 py-2.5 text-sm text-notora-cream outline-none" />
+        <button onclick="confirmCreatePlaylist()" class="w-full py-2.5 rounded-2xl bg-notora-gold hover:bg-notora-goldHover text-[#161513] font-semibold text-xs">Create Playlist</button>
+      `;
+      document.getElementById('playlistModalBackdrop').classList.remove('hidden');
+      setTimeout(() => document.getElementById('newPlaylistNameInput')?.focus(), 50);
+    }
+
+    function confirmCreatePlaylist() {
+      const name = (document.getElementById('newPlaylistNameInput').value || '').trim();
+      if (!name) return;
+      const newPl = { id: `pl-${Date.now()}`, name, trackIds: [getCurrentTrack().id] };
+      state.playlists.push(newPl);
+      state.activePlaylistId = newPl.id;
+      closePlaylistModal();
+      renderPlaylistsView();
+      showToast(`Created playlist "${name}"`);
+    }
+
+    function openRenamePlaylistModal(plId) {
+      const pl = state.playlists.find(p => p.id === plId);
+      if (!pl) return;
+      document.getElementById('playlistModalTitle').textContent = 'Rename Playlist';
+      document.getElementById('playlistModalBody').innerHTML = `
+        <input id="renamePlaylistInput" type="text" value="${pl.name}" class="w-full bg-notora-bg border border-notora-border focus:border-notora-gold rounded-2xl px-3.5 py-2.5 text-sm text-notora-cream outline-none" />
+        <button onclick="confirmRenamePlaylist('${plId}')" class="w-full py-2.5 rounded-2xl bg-notora-gold hover:bg-notora-goldHover text-[#161513] font-semibold text-xs">Save Name</button>
+      `;
+      document.getElementById('playlistModalBackdrop').classList.remove('hidden');
+    }
+
+    function confirmRenamePlaylist(plId) {
+      const pl = state.playlists.find(p => p.id === plId);
+      const val = (document.getElementById('renamePlaylistInput').value || '').trim();
+      if (pl && val) {
+        pl.name = val;
+        closePlaylistModal();
+        renderPlaylistsView();
+        showToast('Playlist renamed');
+      }
+    }
+
+    function openAddToPlaylistModal(trackIndex) {
+      const trk = state.tracks[trackIndex];
+      if (!trk) return;
+      document.getElementById('playlistModalTitle').textContent = `Add "${trk.title}"`;
+      document.getElementById('playlistModalBody').innerHTML = `
+        <div class="space-y-2">
+          ${state.playlists.map(pl => `
+            <button onclick="addTrackToSpecificPlaylist('${pl.id}', '${trk.id}')" class="w-full p-3 rounded-2xl bg-notora-bg hover:bg-notora-elevated border border-notora-border text-left flex items-center justify-between text-xs text-notora-cream transition">
+              <span>${pl.name}</span>
+              <span class="font-mono text-notora-gold">+ Add</span>
+            </button>
+          `).join('')}
+        </div>
+      `;
+      document.getElementById('playlistModalBackdrop').classList.remove('hidden');
+    }
+
+    function addTrackToSpecificPlaylist(plId, trackId) {
+      const pl = state.playlists.find(p => p.id === plId);
+      if (pl) {
+        pl.trackIds.push(trackId);
+        renderPlaylistsView();
+        showToast(`Added to "${pl.name}"`);
+      }
+      closePlaylistModal();
+    }
+
+    function closePlaylistModal() {
+      document.getElementById('playlistModalBackdrop').classList.add('hidden');
+    }
+
+    // =========================================================================
+    // 10. SETTINGS & 10-BAND PARAMETRIC EQUALIZER CONTROLS
+    // =========================================================================
+    function renderEqSliders() {
+      const container = document.getElementById('eqBandsContainer');
+      container.innerHTML = EQ_LABELS.map((label, idx) => {
+        const val = state.settings.eqGains[idx];
+        return `
+          <div class="flex flex-col items-center gap-1.5">
+            <span id="eqVal-${idx}" class="text-[10px] font-mono text-notora-gold tabular-nums">${val > 0 ? '+' : ''}${val.toFixed(1)}</span>
+            <div class="eq-slider-wrap">
+              <input type="range" min="-12" max="12" step="0.5" value="${val}" oninput="updateEqBand(${idx}, this.value)" class="notora-slider" />
+            </div>
+            <span class="text-[10px] font-mono text-notora-muted">${label}</span>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function updateEqBand(idx, val) {
+      const num = parseFloat(val);
+      state.settings.eqGains[idx] = num;
+      state.settings.eqEnabled = true;
+      document.getElementById(`eqVal-${idx}`).textContent = `${num > 0 ? '+' : ''}${num.toFixed(1)}`;
+      audioEngine.applyDspSettings();
+      syncSettingsUI();
+      updateTelemetryUI();
+    }
+
+    function applyEqPreset(presetKey) {
+      const preset = EQ_PRESETS[presetKey];
+      if (!preset) return;
+      state.settings.eqPreset = presetKey;
+      state.settings.eqGains = [...preset.gains];
+      state.settings.eqEnabled = presetKey !== 'flat';
+      renderEqSliders();
+      audioEngine.applyDspSettings();
+      syncSettingsUI();
+      updateTelemetryUI();
+      showToast(`Applied AutoEQ profile: ${preset.name}`);
+    }
+
+    function updatePreamp(val) {
+      const num = parseFloat(val);
+      state.settings.preamp = num;
+      if (Math.abs(num) > 0.05) state.settings.eqEnabled = true;
+      document.getElementById('preampValueLabel').textContent = `${num > 0 ? '+' : ''}${num.toFixed(1)} dB`;
+      audioEngine.applyDspSettings();
+      syncSettingsUI();
+      updateTelemetryUI();
+    }
+
+    function updateBalance(val) {
+      const num = parseFloat(val);
+      state.settings.balance = num;
+      if (Math.abs(num) > 0.02) state.settings.eqEnabled = true;
+      const pct = Math.round(num * 100);
+      document.getElementById('balanceValueLabel').textContent = pct === 0 ? 'Center (0%)' : (pct < 0 ? `L ${Math.abs(pct)}%` : `R ${pct}%`);
+      audioEngine.applyDspSettings();
+      syncSettingsUI();
+      updateTelemetryUI();
+    }
+
+    function changeOutputDevice(devKey) {
+      state.settings.outputDevice = devKey;
+      updateTelemetryUI();
+      showToast(`Output sink: ${OUTPUT_DEVICES[devKey].short}`);
+    }
+
+    function changeDsdMode(mode) {
+      state.settings.dsdMode = mode;
+      updateTelemetryUI();
+      showToast(`DSD transport set to ${mode.toUpperCase()}`);
+    }
+
+    function toggleSetting(key) {
+      state.settings[key] = !state.settings[key];
+      audioEngine.applyDspSettings();
+      syncSettingsUI();
+      updateTelemetryUI();
+    }
+
+    function syncSettingsUI() {
+      const setToggleStyle = (elId, active) => {
+        const el = document.getElementById(elId);
+        if (!el) return;
+        el.className = `w-12 h-6 rounded-full p-0.5 transition-colors flex items-center ${
+          active ? 'bg-notora-gold justify-end' : 'bg-notora-border justify-start'
+        }`;
+        el.innerHTML = `<span class="w-5 h-5 rounded-full ${active ? 'bg-[#161513]' : 'bg-notora-cream'} shadow"></span>`;
+      };
+
+      setToggleStyle('toggleExclusiveDac', state.settings.exclusiveDac);
+      setToggleStyle('toggleGapless', state.settings.gapless);
+      setToggleStyle('toggleReplayGain', state.settings.replayGain);
+
+      const eqBtn = document.getElementById('toggleEqBypass');
+      if (state.settings.eqEnabled) {
+        eqBtn.textContent = 'DSP: ACTIVE';
+        eqBtn.className = 'px-3 py-1 rounded-full text-xs font-mono border transition bg-notora-coral/15 text-notora-coral border-notora-coral/40';
+      } else {
+        eqBtn.textContent = 'DSP: BYPASSED';
+        eqBtn.className = 'px-3 py-1 rounded-full text-xs font-mono border transition bg-notora-bg text-notora-muted border-notora-border';
+      }
+
+      document.getElementById('preampSlider').value = state.settings.preamp;
+      document.getElementById('preampValueLabel').textContent = `${state.settings.preamp > 0 ? '+' : ''}${state.settings.preamp.toFixed(1)} dB`;
+      document.getElementById('balanceSlider').value = state.settings.balance;
+      renderEqSliders();
+    }
+
+    // =========================================================================
+    // 11. NAVIGATION & SHEETS CONTROLLER
+    // =========================================================================
+    function switchTab(tabName) {
+      state.activeTab = tabName;
+      ['home', 'library', 'playlists', 'settings'].forEach(t => {
+        document.getElementById(`view-${t}`).classList.toggle('hidden', t !== tabName);
+        const navBtn = document.getElementById(`nav-${t}`);
+        navBtn.className = `nav-btn flex flex-col items-center justify-center py-1.5 rounded-full transition ${
+          t === tabName ? 'text-notora-gold bg-notora-gold/10' : 'text-notora-muted hover:text-notora-cream'
+        }`;
+      });
+
+      if (tabName === 'library') renderLibraryContent();
+      if (tabName === 'playlists') renderPlaylistsView();
+      if (tabName === 'settings') syncSettingsUI();
+    }
+
+    function openNowPlaying() {
+      const sheet = document.getElementById('nowPlayingSheet');
+      sheet.classList.remove('translate-y-full', 'opacity-0', 'pointer-events-none');
+      sheet.classList.add('translate-y-0', 'opacity-100');
+      drawWaveform();
+    }
+
+    function closeNowPlaying() {
+      const sheet = document.getElementById('nowPlayingSheet');
+      sheet.classList.add('translate-y-full', 'opacity-0', 'pointer-events-none');
+      sheet.classList.remove('translate-y-0', 'opacity-100');
+    }
+
+    function openSoundPath() {
+      updateTelemetryUI();
+      document.getElementById('soundPathBackdrop').classList.remove('hidden');
+    }
+
+    function closeSoundPath() {
+      document.getElementById('soundPathBackdrop').classList.add('hidden');
+    }
+
+    // =========================================================================
+    // 12. UTILITIES & INITIALIZATION
+    // =========================================================================
+    function formatDuration(sec) {
+      const s = Math.max(0, Math.floor(sec));
+      const m = Math.floor(s / 60);
+      const rem = s % 60;
+      return `${m}:${rem < 10 ? '0' : ''}${rem}`;
+    }
+
+    function formatSampleRate(hz) {
+      if (hz >= 1000000) return `${(hz / 1000000).toFixed(4)} MHz`;
+      return `${(hz / 1000).toFixed(hz % 1000 === 0 ? 0 : 1)} kHz`;
+    }
+
+    function showToast(message) {
+      const container = document.getElementById('toastContainer');
+      const el = document.createElement('div');
+      el.className = 'px-4 py-2 rounded-full bg-[#2C2823] border border-notora-gold/40 text-xs text-notora-cream shadow-xl transition-all duration-300 opacity-0 -translate-y-2';
+      el.textContent = message;
+      container.appendChild(el);
+      requestAnimationFrame(() => {
+        el.classList.remove('opacity-0', '-translate-y-2');
+      });
+      setTimeout(() => {
+        el.classList.add('opacity-0', '-translate-y-2');
+        setTimeout(() => el.remove(), 300);
+      }, 2600);
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
+      renderEqSliders();
+      syncSettingsUI();
+      updateHomeStats();
+      renderLibraryContent();
+      renderPlaylistsView();
+      renderPlayerMetadata();
+      updateTelemetryUI();
+      setupWaveformScrubbing();
+
+      // File input listeners
+      document.getElementById('audioFileInput').addEventListener('change', (e) => {
+        ingestAudioFiles(e.target.files);
+        e.target.value = '';
+      });
+      document.getElementById('m3uFileInput').addEventListener('change', (e) => {
+        if (e.target.files[0]) handleM3UFileImport(e.target.files[0]);
+        e.target.value = '';
+      });
+
+      // Global Drag & Drop Audio Ingestion
+      const appShell = document.getElementById('appShell');
+      appShell.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        appShell.classList.add('ring-2', 'ring-notora-gold');
+      });
+      appShell.addEventListener('dragleave', () => {
+        appShell.classList.remove('ring-2', 'ring-notora-gold');
+      });
+      appShell.addEventListener('drop', (e) => {
+        e.preventDefault();
+        appShell.classList.remove('ring-2', 'ring-notora-gold');
+        if (e.dataTransfer?.files?.length) {
+          ingestAudioFiles(e.dataTransfer.files);
+        }
+      });
+
+      // Start 60fps animation loop
+      requestAnimationFrame(animationLoop);
+    });
+  </script>
+</body>
+</html>
