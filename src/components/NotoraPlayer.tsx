@@ -17,6 +17,21 @@ import {
   enumerateSystemAudioOutputs,
   requestAndDetectSystemOutputs,
 } from '../audio/audioEngine';
+import {
+  FSADirHandle,
+  FSAFileHandle,
+  StoredFolderRecord,
+  StoredTrackRecord,
+  buildFolderSummaries,
+  getStoredFolderById,
+  hashString,
+  loadPersistedLibrary,
+  queryDirPermission,
+  removeSavedFolderFromDb,
+  requestDirPermission,
+  saveFolderAndTracksToDb,
+  walkDirectoryHandle,
+} from '../audio/libraryStorage';
 import { computeSoundPathTelemetry } from '../audio/telemetry';
 import {
   BUILTIN_TRACKS,
@@ -36,6 +51,8 @@ import {
   OutputDeviceKey,
   Playlist,
   RepeatMode,
+  SavedFolderSourceKind,
+  SavedFolderSummary,
   SystemAudioDevice,
   ThemeId,
   Track,
@@ -136,6 +153,7 @@ export const NotoraPlayer: React.FC = () => {
   const [systemDevices, setSystemDevices] = useState<SystemAudioDevice[]>([]);
   const [labelsRedacted, setLabelsRedacted] = useState(false);
   const [systemSampleRate, setSystemSampleRate] = useState<number | null>(null);
+  const [savedFolders, setSavedFolders] = useState<SavedFolderSummary[]>([]);
 
   const audioInputRef = useRef<HTMLInputElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
@@ -270,7 +288,7 @@ export const NotoraPlayer: React.FC = () => {
     }
   };
 
-  // Load & Play Track
+  // Load & Play Track (auto-reconnects saved folder handle if permission prompt is needed)
   const loadTrack = useCallback(
     (index: number, autoPlay = true) => {
       if (index < 0 || index >= tracks.length) return;
@@ -280,6 +298,16 @@ export const NotoraPlayer: React.FC = () => {
       setTracks((prev) => prev.map((t, i) => (i === index ? { ...t, recent: true } : t)));
 
       if (autoPlay) {
+        if (!target.objectUrl && !target.synthProfile) {
+          setIsPlaying(false);
+          audioEngine.stopAllSources();
+          if (target.savedFolderId) {
+            void reconnectSavedFolderRef.current?.(target.savedFolderId, target.id);
+          } else {
+            showToast('File location disconnected — tap Folder to reconnect');
+          }
+          return;
+        }
         setIsPlaying(true);
         audioEngine.startPlayback(target, 0, settings);
       } else {
@@ -287,7 +315,7 @@ export const NotoraPlayer: React.FC = () => {
         audioEngine.stopAllSources();
       }
     },
-    [tracks, settings]
+    [tracks, settings, showToast]
   );
 
   const handleNext = useCallback(() => {
@@ -400,10 +428,18 @@ export const NotoraPlayer: React.FC = () => {
       setIsPlaying(false);
       audioEngine.stopAllSources();
     } else {
+      if (!currentTrack.objectUrl && !currentTrack.synthProfile) {
+        if (currentTrack.savedFolderId) {
+          void reconnectSavedFolderRef.current?.(currentTrack.savedFolderId, currentTrack.id);
+        } else {
+          showToast('File location disconnected — tap Folder to reconnect');
+        }
+        return;
+      }
       setIsPlaying(true);
       audioEngine.startPlayback(currentTrack, currentTime, settings);
     }
-  }, [isPlaying, currentTrack, currentTime, settings]);
+  }, [isPlaying, currentTrack, currentTime, settings, showToast]);
 
   const handleSeek = useCallback(
     (seconds: number) => {
@@ -487,47 +523,321 @@ export const NotoraPlayer: React.FC = () => {
     audioEngine.applyDspSettings(settings);
   }, [settings]);
 
-  // Local Audio File & Recursive Folder Ingestion
+  const reconnectSavedFolderRef = useRef<
+    ((folderId: string, trackIdToPlay?: string, isRescan?: boolean) => Promise<void>) | null
+  >(null);
+
+  const SUPPORTED_AUDIO_EXTS = useMemo(
+    () =>
+      new Set([
+        'FLAC',
+        'WAV',
+        'AIFF',
+        'AIF',
+        'DSF',
+        'DFF',
+        'APE',
+        'ALAC',
+        'MP3',
+        'M4A',
+        'AAC',
+        'OGG',
+        'OPUS',
+        'WMA',
+      ]),
+    []
+  );
+
+  // Build Track + StoredTrackRecord entries from files and optional handles
+  const buildImportedTracks = useCallback(
+    async (
+      audioEntries: { file: File; fileHandle?: FSAFileHandle; relativePath: string }[],
+      savedFolderId: string,
+      existingTracksMap: Map<string, Track>,
+      savedFavsSet: Set<string>
+    ): Promise<{ tracks: Track[]; records: StoredTrackRecord[] }> => {
+      const buildOne = async (
+        {
+          file,
+          fileHandle,
+          relativePath,
+        }: { file: File; fileHandle?: FSAFileHandle; relativePath: string },
+        idx: number
+      ): Promise<{ track: Track; record: StoredTrackRecord }> => {
+        const ext = file.name.split('.').pop()?.toUpperCase() || 'AUDIO';
+        const objectUrl = URL.createObjectURL(file);
+        const baseName = file.name.replace(/\.[^/.]+$/, '');
+        const parts = baseName.split(' - ');
+        const artist = parts.length > 1 ? parts[0].trim() : 'Local Audio File';
+        const title = parts.length > 1 ? parts.slice(1).join(' - ').trim() : baseName;
+
+        const cleanRel = relativePath.replace(/^\/+/, '');
+        const segments = cleanRel.split('/').filter(Boolean);
+        const dirSegments = segments.length > 1 ? segments.slice(0, -1) : [];
+        const folderPath =
+          dirSegments.length > 0 ? `/${dirSegments.join('/')}/` : '/Music/Imported/';
+        const inferredAlbum =
+          dirSegments.length > 0
+            ? dirSegments[dirSegments.length - 1]
+            : 'Imported Hi-Res Storage';
+
+        const identityKey = cleanRel
+          ? `${folderPath}|${cleanRel}`
+          : `${file.name}|${file.size}|${file.lastModified}`;
+        const deterministicId = `local-${hashString(identityKey)}`;
+        const prevTrack = existingTracksMap.get(deterministicId);
+
+        const duration =
+          prevTrack?.duration && prevTrack.duration > 0
+            ? prevTrack.duration
+            : await new Promise<number>((resolve) => {
+                const tempAudio = new Audio(objectUrl);
+                const timer = setTimeout(() => resolve(180), 1500);
+                tempAudio.addEventListener('loadedmetadata', () => {
+                  clearTimeout(timer);
+                  resolve(
+                    isFinite(tempAudio.duration) && tempAudio.duration > 0
+                      ? Math.round(tempAudio.duration)
+                      : 180
+                  );
+                });
+                tempAudio.addEventListener('error', () => {
+                  clearTimeout(timer);
+                  resolve(180);
+                });
+              });
+
+        const isLossless = ['FLAC', 'WAV', 'AIFF', 'AIF', 'DSF', 'DFF', 'APE', 'ALAC'].includes(
+          ext
+        );
+        const estBitrate = Math.round((file.size * 8) / Math.max(1, duration) / 1000);
+        const coverSeed = hashString(deterministicId);
+
+        const track: Track = {
+          id: deterministicId,
+          title,
+          artist,
+          album: inferredAlbum,
+          codec: ext,
+          container: `Local ${ext} File (${(file.size / (1024 * 1024)).toFixed(1)} MB)`,
+          sampleRate: isLossless ? 96000 : 44100,
+          bitDepth: isLossless ? 24 : 16,
+          bitrate: estBitrate || (isLossless ? 2400 : 320),
+          channels: 'Stereo',
+          isLossy: !isLossless,
+          isDsd: ['DSF', 'DFF'].includes(ext),
+          duration,
+          era: '2020s',
+          mood: 'Reference Mastering',
+          folder: folderPath,
+          favorite: prevTrack?.favorite ?? savedFavsSet.has(deterministicId),
+          recent: true,
+          rediscover: false,
+          objectUrl,
+          cover:
+            prevTrack?.cover ||
+            createProceduralCover('#2F2821', '#161513', '#D4A359', `loc${coverSeed}`),
+          peaks: prevTrack?.peaks || generateWaveformPeaks((file.size % 99) + 7 + idx),
+          savedFolderId,
+          relativePath: cleanRel || file.name,
+          needsReconnect: false,
+        };
+
+        const record: StoredTrackRecord = {
+          id: deterministicId,
+          track: { ...track, objectUrl: undefined },
+          savedFolderId,
+          relativePath: cleanRel || file.name,
+          fileHandle,
+          // Store file blob in IndexedDB only when no FileSystemHandle is available
+          cachedFile: fileHandle ? undefined : file,
+          addedAt: Date.now() - idx,
+        };
+
+        return { track, record };
+      };
+
+      const builtTracks: Track[] = [];
+      const builtRecords: StoredTrackRecord[] = [];
+      for (let start = 0; start < audioEntries.length; start += 8) {
+        const batch = audioEntries.slice(start, start + 8);
+        const results = await Promise.all(
+          batch.map((entry, offset) => buildOne(entry, start + offset))
+        );
+        results.forEach(({ track, record }) => {
+          builtTracks.push(track);
+          builtRecords.push(record);
+        });
+      }
+
+      return { tracks: builtTracks, records: builtRecords };
+    },
+    []
+  );
+
+  // Restore saved folders & tracks from IndexedDB on mount / page refresh
+  useEffect(() => {
+    let cancelled = false;
+
+    const restore = async () => {
+      const { folders, trackRecords } = await loadPersistedLibrary();
+      if (cancelled || (!folders.length && !trackRecords.length)) return;
+
+      let savedFavIds: string[] = [];
+      try {
+        const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY_FAVORITES) || 'null');
+        if (Array.isArray(parsed)) savedFavIds = parsed;
+      } catch {
+        // ignore
+      }
+      const savedFavSet = new Set(savedFavIds);
+      const existingTrackMap = new Map<string, Track>();
+      trackRecords.forEach((r) => existingTrackMap.set(r.id, r.track));
+
+      const folderStatusMap = new Map<string, StoredFolderRecord>();
+      folders.forEach((f) => folderStatusMap.set(f.id, f));
+
+      const restoredTracks: Track[] = [];
+      const rewalkedFolderIds = new Set<string>();
+
+      // Auto-rehydrate any directory-handle folder that already has 'granted' permission
+      for (const folder of folders) {
+        if (folder.sourceKind === 'directory-handle' && folder.handle) {
+          const perm = await queryDirPermission(folder.handle);
+          if (perm === 'granted') {
+            try {
+              const walked = await walkDirectoryHandle(folder.handle, folder.name);
+              const audioOnly = walked.filter(({ file }) => {
+                const ext = file.name.split('.').pop()?.toUpperCase() || '';
+                return file.type.startsWith('audio/') || SUPPORTED_AUDIO_EXTS.has(ext);
+              });
+              const { tracks: built, records } = await buildImportedTracks(
+                audioOnly,
+                folder.id,
+                existingTrackMap,
+                savedFavSet
+              );
+              restoredTracks.push(...built);
+              rewalkedFolderIds.add(folder.id);
+              const updatedFolder: StoredFolderRecord = {
+                ...folder,
+                trackCount: built.length,
+              };
+              folderStatusMap.set(folder.id, updatedFolder);
+              void saveFolderAndTracksToDb(updatedFolder, records);
+            } catch {
+              // Fall back to stored track metadata marked as needing reconnect
+            }
+          }
+        }
+      }
+
+      // Restore remaining saved track records (fileHandles, cached blobs, or prompt-pending tracks)
+      for (const rec of trackRecords) {
+        if (rec.savedFolderId && rewalkedFolderIds.has(rec.savedFolderId)) {
+          continue;
+        }
+        let objectUrl: string | undefined;
+        let needsReconnect = false;
+
+        if (rec.fileHandle) {
+          const perm = await queryDirPermission(rec.fileHandle as unknown as FSADirHandle);
+          if (perm === 'granted') {
+            try {
+              const file = await rec.fileHandle.getFile();
+              objectUrl = URL.createObjectURL(file);
+            } catch {
+              needsReconnect = true;
+            }
+          } else {
+            needsReconnect = true;
+          }
+        } else if (rec.cachedFile) {
+          objectUrl = URL.createObjectURL(rec.cachedFile);
+        } else {
+          needsReconnect = true;
+        }
+
+        restoredTracks.push({
+          ...rec.track,
+          favorite: savedFavSet.has(rec.track.id) || rec.track.favorite,
+          objectUrl,
+          savedFolderId: rec.savedFolderId,
+          relativePath: rec.relativePath,
+          needsReconnect,
+        });
+      }
+
+      if (cancelled || !restoredTracks.length) {
+        const summaries = await buildFolderSummaries(Array.from(folderStatusMap.values()));
+        if (!cancelled) setSavedFolders(summaries);
+        return;
+      }
+
+      const dedupedMap = new Map<string, Track>();
+      restoredTracks.forEach((t) => {
+        if (!dedupedMap.has(t.id)) dedupedMap.set(t.id, t);
+      });
+      const uniqueRestored = Array.from(dedupedMap.values());
+
+      setTracks((prev) => {
+        const restoredIds = new Set(uniqueRestored.map((t) => t.id));
+        const keptBuiltins = prev.filter((t) => !restoredIds.has(t.id));
+        return [...uniqueRestored, ...keptBuiltins];
+      });
+      setQueueTrackIds((prev) => {
+        const restoredIds = uniqueRestored.map((t) => t.id);
+        const set = new Set(restoredIds);
+        return [...restoredIds, ...prev.filter((id) => !set.has(id))];
+      });
+
+      const summaries = await buildFolderSummaries(Array.from(folderStatusMap.values()));
+      if (!cancelled) {
+        setSavedFolders(summaries);
+      }
+    };
+
+    void restore();
+    return () => {
+      cancelled = true;
+    };
+  }, [SUPPORTED_AUDIO_EXTS, buildImportedTracks]);
+
+  // Local Audio File & Recursive Folder Ingestion + Persistence
   const ingestAudioFiles = async (
-    input: FileList | { file: File; relativePath?: string }[] | null
+    input:
+      | FileList
+      | { file: File; fileHandle?: FSAFileHandle; relativePath?: string }[]
+      | null,
+    options?: {
+      rootHandle?: FSADirHandle;
+      sourceKind?: SavedFolderSourceKind;
+      autoPlayFirst?: boolean;
+      playTrackId?: string;
+    }
   ) => {
     if (!input) return;
-    const entries: { file: File; relativePath: string }[] = Array.isArray(input)
-      ? input.map((item) => ({
-          file: item.file,
-          relativePath:
-            item.relativePath ||
-            (item.file as File & { webkitRelativePath?: string }).webkitRelativePath ||
-            '',
-        }))
-      : Array.from(input).map((file) => ({
-          file,
-          relativePath:
-            (file as File & { webkitRelativePath?: string }).webkitRelativePath || '',
-        }));
+    const entries: { file: File; fileHandle?: FSAFileHandle; relativePath: string }[] =
+      Array.isArray(input)
+        ? input.map((item) => ({
+            file: item.file,
+            fileHandle: item.fileHandle,
+            relativePath:
+              item.relativePath ||
+              (item.file as File & { webkitRelativePath?: string }).webkitRelativePath ||
+              '',
+          }))
+        : Array.from(input).map((file) => ({
+            file,
+            relativePath:
+              (file as File & { webkitRelativePath?: string }).webkitRelativePath || '',
+          }));
 
     if (!entries.length) return;
 
-    const supportedExts = new Set([
-      'FLAC',
-      'WAV',
-      'AIFF',
-      'AIF',
-      'DSF',
-      'DFF',
-      'APE',
-      'ALAC',
-      'MP3',
-      'M4A',
-      'AAC',
-      'OGG',
-      'OPUS',
-      'WMA',
-    ]);
-
     const audioEntries = entries.filter(({ file }) => {
       const ext = file.name.split('.').pop()?.toUpperCase() || '';
-      return file.type.startsWith('audio/') || supportedExts.has(ext);
+      return file.type.startsWith('audio/') || SUPPORTED_AUDIO_EXTS.has(ext);
     });
 
     if (audioEntries.length === 0) {
@@ -535,127 +845,232 @@ export const NotoraPlayer: React.FC = () => {
       return;
     }
 
-    const buildTrack = async (
-      { file, relativePath }: { file: File; relativePath: string },
-      idx: number
-    ): Promise<Track> => {
-      const ext = file.name.split('.').pop()?.toUpperCase() || 'AUDIO';
-      const objectUrl = URL.createObjectURL(file);
-      const baseName = file.name.replace(/\.[^/.]+$/, '');
-      const parts = baseName.split(' - ');
-      const artist = parts.length > 1 ? parts[0].trim() : 'Local Audio File';
-      const title = parts.length > 1 ? parts.slice(1).join(' - ').trim() : baseName;
+    const firstRel = audioEntries[0].relativePath.replace(/^\/+/, '');
+    const rootSegment = firstRel.split('/').filter(Boolean)[0];
+    const rootName = options?.rootHandle?.name || rootSegment || 'Imported Audio Files';
+    const rootFolderPath = options?.rootHandle
+      ? `/${options.rootHandle.name}/`
+      : rootSegment
+      ? `/${rootSegment}/`
+      : '/Music/Imported/';
+    const sourceKind: SavedFolderSourceKind =
+      options?.sourceKind ||
+      (options?.rootHandle
+        ? 'directory-handle'
+        : rootSegment
+        ? 'webkitdirectory'
+        : 'files');
+    const savedFolderId = `folder-${hashString(`${sourceKind}:${rootFolderPath}`)}`;
 
-      // Resolve folder path & album name from relativePath if imported via folder
-      const cleanRel = relativePath.replace(/^\/+/, '');
-      const segments = cleanRel.split('/').filter(Boolean);
-      const dirSegments = segments.length > 1 ? segments.slice(0, -1) : [];
-      const folderPath =
-        dirSegments.length > 0 ? `/${dirSegments.join('/')}/` : '/Music/Imported/';
-      const inferredAlbum =
-        dirSegments.length > 0
-          ? dirSegments[dirSegments.length - 1]
-          : 'Imported Hi-Res Storage';
+    const existingMap = new Map(tracks.map((t) => [t.id, t]));
+    const savedFavSet = new Set(tracks.filter((t) => t.favorite).map((t) => t.id));
 
-      const duration = await new Promise<number>((resolve) => {
-        const tempAudio = new Audio(objectUrl);
-        const timer = setTimeout(() => resolve(180), 1500);
-        tempAudio.addEventListener('loadedmetadata', () => {
-          clearTimeout(timer);
-          resolve(
-            isFinite(tempAudio.duration) && tempAudio.duration > 0
-              ? Math.round(tempAudio.duration)
-              : 180
-          );
-        });
-        tempAudio.addEventListener('error', () => {
-          clearTimeout(timer);
-          resolve(180);
-        });
-      });
+    const { tracks: newTracks, records } = await buildImportedTracks(
+      audioEntries,
+      savedFolderId,
+      existingMap,
+      savedFavSet
+    );
 
-      const isLossless = ['FLAC', 'WAV', 'AIFF', 'AIF', 'DSF', 'DFF', 'APE', 'ALAC'].includes(
-        ext
-      );
-      const estBitrate = Math.round((file.size * 8) / Math.max(1, duration) / 1000);
-
-      return {
-        id: `local-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
-        title,
-        artist,
-        album: inferredAlbum,
-        codec: ext,
-        container: `Local ${ext} File (${(file.size / (1024 * 1024)).toFixed(1)} MB)`,
-        sampleRate: isLossless ? 96000 : 44100,
-        bitDepth: isLossless ? 24 : 16,
-        bitrate: estBitrate || (isLossless ? 2400 : 320),
-        channels: 'Stereo',
-        isLossy: !isLossless,
-        isDsd: ['DSF', 'DFF'].includes(ext),
-        duration,
-        era: '2020s',
-        mood: 'Reference Mastering',
-        folder: folderPath,
-        favorite: false,
-        recent: true,
-        rediscover: false,
-        objectUrl,
-        cover: createProceduralCover('#2F2821', '#161513', '#D4A359', `loc${Date.now()}${idx}`),
-        peaks: generateWaveformPeaks((file.size % 99) + 7 + idx),
-      };
+    const folderRecord: StoredFolderRecord = {
+      id: savedFolderId,
+      name: rootName,
+      folderPath: rootFolderPath,
+      addedAt: Date.now(),
+      trackCount: newTracks.length,
+      sourceKind,
+      handle: options?.rootHandle,
     };
 
-    // Probe metadata in parallel batches of 8 for fast folder imports
-    const newTracks: Track[] = [];
-    for (let start = 0; start < audioEntries.length; start += 8) {
-      const batch = audioEntries.slice(start, start + 8);
-      const built = await Promise.all(
-        batch.map((entry, offset) => buildTrack(entry, start + offset))
+    const persistResult = await saveFolderAndTracksToDb(folderRecord, records);
+    const { folders: allFolders } = await loadPersistedLibrary();
+    setSavedFolders(await buildFolderSummaries(allFolders));
+
+    const newIds = new Set(newTracks.map((t) => t.id));
+    const remainingTracks = tracks.filter(
+      (t) => t.savedFolderId !== savedFolderId && !newIds.has(t.id)
+    );
+    const updated = [...newTracks, ...remainingTracks];
+
+    setTracks(updated);
+    setQueueTrackIds((prev) => {
+      const kept = prev.filter(
+        (id) => !newIds.has(id) && remainingTracks.some((rt) => rt.id === id)
       );
-      newTracks.push(...built);
+      return [...newTracks.map((t) => t.id), ...kept];
+    });
+
+    const targetTrackId = options?.playTrackId;
+    const playIdx = targetTrackId
+      ? updated.findIndex((t) => t.id === targetTrackId)
+      : 0;
+    const resolvedIdx = playIdx >= 0 ? playIdx : 0;
+
+    if (options?.autoPlayFirst !== false) {
+      setCurrentTrackIndex(resolvedIdx);
+      setCurrentTime(0);
+      setIsPlaying(true);
+      audioEngine.startPlayback(updated[resolvedIdx], 0, settings);
     }
 
-    const updated = [...newTracks, ...tracks];
-    setTracks(updated);
-    setQueueTrackIds((prev) => [...newTracks.map((t) => t.id), ...prev]);
-    setCurrentTrackIndex(0);
-    setCurrentTime(0);
-    setIsPlaying(true);
-    audioEngine.startPlayback(newTracks[0], 0, settings);
-    showToast(
-      `Imported & playing ${newTracks.length} audio file${newTracks.length > 1 ? 's' : ''}`
-    );
+    if (persistResult.quotaExceeded && !options?.rootHandle) {
+      showToast(
+        `Loaded ${newTracks.length} files (browser storage full — use Folder button to link location without copying)`
+      );
+    } else {
+      showToast(
+        `Saved "${rootName}" & loaded ${newTracks.length} audio file${
+          newTracks.length > 1 ? 's' : ''
+        }`
+      );
+    }
   };
 
-  // All-Folder Import: uses showDirectoryPicker recursively when allowed, falls back to webkitdirectory input
-  const handleTriggerFolderImport = async () => {
-    type DirHandle = {
-      name: string;
-      kind: 'directory' | 'file';
-      values: () => AsyncIterable<DirHandle | { kind: 'file'; name: string; getFile: () => Promise<File> }>;
-    };
+  // Reconnect or Rescan a saved folder location by ID (1-tap permission prompt after reopen)
+  const reconnectSavedFolder = useCallback(
+    async (folderId: string, trackIdToPlay?: string, isRescan = false) => {
+      const folder = await getStoredFolderById(folderId);
+      if (!folder || !folder.handle) {
+        showToast('Select folder again to re-link file access');
+        folderInputRef.current?.click();
+        return;
+      }
+
+      const granted = await requestDirPermission(folder.handle);
+      if (!granted) {
+        showToast(`Permission needed to access "${folder.name}"`);
+        return;
+      }
+
+      try {
+        const collected = await walkDirectoryHandle(folder.handle, folder.name);
+        await ingestAudioFiles(collected, {
+          rootHandle: folder.handle,
+          sourceKind: 'directory-handle',
+          autoPlayFirst: Boolean(trackIdToPlay) || !isRescan,
+          playTrackId: trackIdToPlay,
+        });
+      } catch {
+        showToast(`Could not read "${folder.name}" — re-select folder`);
+      }
+    },
+    [showToast]
+  );
+
+  useEffect(() => {
+    reconnectSavedFolderRef.current = reconnectSavedFolder;
+  }, [reconnectSavedFolder]);
+
+  const handleRemoveSavedFolder = useCallback(
+    async (folderId: string) => {
+      const removedIds = await removeSavedFolderFromDb(folderId);
+      const removedSet = new Set(removedIds);
+
+      tracks.forEach((t) => {
+        if ((t.savedFolderId === folderId || removedSet.has(t.id)) && t.objectUrl) {
+          try {
+            URL.revokeObjectURL(t.objectUrl);
+          } catch {
+            // ignore
+          }
+        }
+      });
+
+      const nextTracks = tracks.filter(
+        (t) => t.savedFolderId !== folderId && !removedSet.has(t.id)
+      );
+      const safeTracks = nextTracks.length > 0 ? nextTracks : BUILTIN_TRACKS;
+      setTracks(safeTracks);
+      setQueueTrackIds((prev) =>
+        prev.filter((id) => safeTracks.some((t) => t.id === id))
+      );
+
+      if (
+        currentTrack.savedFolderId === folderId ||
+        removedSet.has(currentTrack.id)
+      ) {
+        setCurrentTrackIndex(0);
+        setCurrentTime(0);
+        setIsPlaying(false);
+        audioEngine.stopAllSources();
+      }
+
+      const { folders } = await loadPersistedLibrary();
+      setSavedFolders(await buildFolderSummaries(folders));
+      showToast('Removed saved folder location');
+    },
+    [tracks, currentTrack, showToast]
+  );
+
+  // Import individual audio files (prefers showOpenFilePicker for persistent handles, falls back to <input>)
+  const handleTriggerAudioImport = async () => {
     const win = window as unknown as {
-      showDirectoryPicker?: (opts?: { mode?: string }) => Promise<DirHandle>;
+      showOpenFilePicker?: (opts?: {
+        multiple?: boolean;
+        types?: { description: string; accept: Record<string, string[]> }[];
+      }) => Promise<FSAFileHandle[]>;
+    };
+
+    if (typeof win.showOpenFilePicker === 'function') {
+      try {
+        const handles = await win.showOpenFilePicker({
+          multiple: true,
+          types: [
+            {
+              description: 'Audio Files',
+              accept: {
+                'audio/*': [
+                  '.flac',
+                  '.wav',
+                  '.aiff',
+                  '.aif',
+                  '.dsf',
+                  '.dff',
+                  '.ape',
+                  '.alac',
+                  '.mp3',
+                  '.m4a',
+                  '.aac',
+                  '.ogg',
+                  '.opus',
+                  '.wma',
+                ],
+              },
+            },
+          ],
+        });
+        const collected = await Promise.all(
+          handles.map(async (fh) => ({
+            file: await fh.getFile(),
+            fileHandle: fh,
+            relativePath: fh.name,
+          }))
+        );
+        await ingestAudioFiles(collected, { sourceKind: 'files' });
+        return;
+      } catch (err) {
+        if ((err as DOMException)?.name === 'AbortError') return;
+        // Fallback to <input type="file"> when blocked in iframe or unsupported
+      }
+    }
+
+    audioInputRef.current?.click();
+  };
+
+  // All-Folder Import: uses showDirectoryPicker recursively & saves folder handle, falls back to webkitdirectory input
+  const handleTriggerFolderImport = async () => {
+    const win = window as unknown as {
+      showDirectoryPicker?: (opts?: { mode?: string }) => Promise<FSADirHandle>;
     };
 
     if (typeof win.showDirectoryPicker === 'function') {
       try {
         const rootHandle = await win.showDirectoryPicker({ mode: 'read' });
-        const collected: { file: File; relativePath: string }[] = [];
-
-        const walkDir = async (dir: DirHandle, prefix: string) => {
-          for await (const entry of dir.values()) {
-            if (entry.kind === 'file') {
-              const file = await (entry as { getFile: () => Promise<File> }).getFile();
-              collected.push({ file, relativePath: `${prefix}/${entry.name}` });
-            } else if (entry.kind === 'directory') {
-              await walkDir(entry as DirHandle, `${prefix}/${entry.name}`);
-            }
-          }
-        };
-
-        await walkDir(rootHandle, rootHandle.name);
-        await ingestAudioFiles(collected);
+        const collected = await walkDirectoryHandle(rootHandle, rootHandle.name);
+        await ingestAudioFiles(collected, {
+          rootHandle,
+          sourceKind: 'directory-handle',
+        });
         return;
       } catch (err) {
         if ((err as DOMException)?.name === 'AbortError') return;
@@ -957,7 +1372,9 @@ export const NotoraPlayer: React.FC = () => {
 
           <button
             type="button"
-            onClick={() => audioInputRef.current?.click()}
+            onClick={() => {
+              void handleTriggerAudioImport();
+            }}
             className="w-full min-h-[44px] p-2.5 rounded-2xl bg-notora-gold hover:bg-notora-gold-hover text-notora-on-accent font-semibold text-xs flex items-center justify-center gap-2 transition"
           >
             <Plus className="w-4 h-4 stroke-[2.5] shrink-0" />
@@ -975,11 +1392,17 @@ export const NotoraPlayer: React.FC = () => {
             {activeTab === 'home' && (
               <HomeView
                 tracks={tracks}
+                savedFolders={savedFolders}
                 telemetry={telemetry}
                 onOpenSoundPath={() => setIsSoundPathOpen(true)}
-                onImportAudio={() => audioInputRef.current?.click()}
+                onImportAudio={() => {
+                  void handleTriggerAudioImport();
+                }}
                 onImportFolder={() => {
                   void handleTriggerFolderImport();
+                }}
+                onReconnectFolder={(folderId) => {
+                  void reconnectSavedFolder(folderId);
                 }}
                 onPlayFeatured={() => {
                   loadTrack(0, true);
@@ -1014,6 +1437,7 @@ export const NotoraPlayer: React.FC = () => {
             {activeTab === 'library' && (
               <LibraryView
                 tracks={tracks}
+                savedFolders={savedFolders}
                 currentTrackIndex={currentTrackIndex}
                 isPlaying={isPlaying}
                 subTab={librarySubTab}
@@ -1042,9 +1466,20 @@ export const NotoraPlayer: React.FC = () => {
                   });
                   setLibrarySubTab('songs');
                 }}
-                onImportAudio={() => audioInputRef.current?.click()}
+                onImportAudio={() => {
+                  void handleTriggerAudioImport();
+                }}
                 onImportFolder={() => {
                   void handleTriggerFolderImport();
+                }}
+                onReconnectFolder={(folderId) => {
+                  void reconnectSavedFolder(folderId);
+                }}
+                onRescanFolder={(folderId) => {
+                  void reconnectSavedFolder(folderId, undefined, true);
+                }}
+                onRemoveSavedFolder={(folderId) => {
+                  void handleRemoveSavedFolder(folderId);
                 }}
                 onImportM3U={() => m3uInputRef.current?.click()}
               />

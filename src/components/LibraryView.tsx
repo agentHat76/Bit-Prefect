@@ -3,17 +3,26 @@ import {
   ArrowLeft,
   ChevronRight,
   Folder,
+  FolderCheck,
   FolderUp,
   Play,
   Plus,
+  RefreshCw,
   Search,
+  Trash2,
   Upload,
 } from 'lucide-react';
 import { FOLDER_DEFINITIONS, formatDuration } from '../data/catalog';
-import { LibraryFilter, LibrarySubTab, Track } from '../types/audio';
+import {
+  LibraryFilter,
+  LibrarySubTab,
+  SavedFolderSummary,
+  Track,
+} from '../types/audio';
 
 interface LibraryViewProps {
   tracks: Track[];
+  savedFolders: SavedFolderSummary[];
   currentTrackIndex: number;
   isPlaying: boolean;
   subTab: LibrarySubTab;
@@ -28,11 +37,15 @@ interface LibraryViewProps {
   onFilterFolder: (folderPath: string) => void;
   onImportAudio: () => void;
   onImportFolder: () => void;
+  onReconnectFolder: (folderId: string) => void;
+  onRescanFolder: (folderId: string) => void;
+  onRemoveSavedFolder: (folderId: string) => void;
   onImportM3U: () => void;
 }
 
 export const LibraryView: React.FC<LibraryViewProps> = ({
   tracks,
+  savedFolders,
   currentTrackIndex,
   isPlaying,
   subTab,
@@ -47,10 +60,14 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   onFilterFolder,
   onImportAudio,
   onImportFolder,
+  onReconnectFolder,
+  onRescanFolder,
+  onRemoveSavedFolder,
   onImportM3U,
 }) => {
   const [selectedAlbum, setSelectedAlbum] = useState<string | null>(null);
   const currentTrackId = tracks[currentTrackIndex]?.id;
+  const pendingFolders = savedFolders.filter((f) => f.permission === 'prompt');
 
   useEffect(() => {
     if (subTab !== 'albums') {
@@ -196,6 +213,30 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             </button>
           </div>
         )}
+
+        {pendingFolders.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-2xl bg-notora-gold/12 border border-notora-gold/40">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <FolderCheck className="w-4 h-4 text-notora-gold shrink-0" />
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-notora-cream truncate">
+                  Saved Folder Needs Permission After Reload
+                </div>
+                <div className="text-[11px] text-notora-muted truncate">
+                  {pendingFolders.map((f) => f.name).join(', ')}
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => onReconnectFolder(pendingFolders[0].id)}
+              className="min-h-[36px] px-3.5 py-1 rounded-full bg-notora-gold hover:bg-notora-gold-hover text-notora-on-accent font-semibold text-xs inline-flex items-center gap-1.5 transition shrink-0"
+            >
+              <RefreshCw className="w-3 h-3" />
+              <span>Reconnect</span>
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Segmented Switcher */}
@@ -279,6 +320,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                           </div>
                           <div className="text-xs text-notora-muted truncate">
                             {track.artist} · <span className="font-mono">{specLabel}</span>
+                            {track.needsReconnect && (
+                              <span className="text-notora-gold"> · Tap to reconnect</span>
+                            )}
                           </div>
                         </div>
                       </div>
@@ -414,6 +458,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                             </div>
                             <div className="text-xs text-notora-muted truncate">
                               {track.artist} · <span className="font-mono">{specLabel}</span>
+                              {track.needsReconnect && (
+                                <span className="text-notora-gold"> · Tap to reconnect</span>
+                              )}
                             </div>
                           </div>
                         </div>
@@ -544,7 +591,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           const folderList = Array.from(dynamicFolders.values());
 
           return (
-            <div className="space-y-2.5">
+            <div className="space-y-3">
               <button
                 type="button"
                 onClick={onImportFolder}
@@ -556,10 +603,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   </div>
                   <div className="min-w-0">
                     <div className="text-xs sm:text-sm font-semibold text-notora-cream truncate">
-                      Import Entire Music Folder
+                      Scan & Save Music Folder
                     </div>
                     <div className="text-[11px] text-notora-muted truncate">
-                      Recursively scans all subfolders for FLAC, WAV, DSD, MP3 & M4A
+                      Recursively scans subfolders & remembers location across refreshes
                     </div>
                   </div>
                 </div>
@@ -567,6 +614,100 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   Browse →
                 </span>
               </button>
+
+              {savedFolders.length > 0 && (
+                <div className="space-y-2 pt-1">
+                  <div className="flex items-center justify-between px-1">
+                    <span className="text-[11px] font-mono uppercase tracking-wider text-notora-muted">
+                      Saved Folder Locations
+                    </span>
+                    <span className="text-[11px] font-mono text-notora-dim tabular-nums">
+                      {savedFolders.length} saved
+                    </span>
+                  </div>
+
+                  {savedFolders.map((sf) => {
+                    const needsPrompt = sf.permission === 'prompt';
+                    const statusText =
+                      sf.permission === 'granted'
+                        ? 'Connected · Auto-restored'
+                        : needsPrompt
+                        ? 'Tap Reconnect to resume'
+                        : sf.permission === 'cached'
+                        ? 'Saved locally · Offline ready'
+                        : 'Saved location';
+
+                    return (
+                      <div
+                        key={sf.id}
+                        className={`bg-notora-card border ${
+                          needsPrompt ? 'border-notora-gold/50' : 'border-notora-border'
+                        } rounded-2xl p-3.5 flex items-center justify-between gap-3`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => onFilterFolder(sf.folderPath)}
+                          className="flex items-center gap-3 min-w-0 flex-1 text-left"
+                        >
+                          <div className="w-10 h-10 rounded-xl bg-notora-gold/15 text-notora-gold flex items-center justify-center shrink-0">
+                            <FolderCheck className="w-5 h-5" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-xs sm:text-sm font-mono font-semibold text-notora-cream truncate">
+                              {sf.folderPath}
+                            </div>
+                            <div className="text-[11px] text-notora-muted truncate">
+                              <span
+                                className={
+                                  needsPrompt ? 'text-notora-gold font-medium' : 'text-notora-emerald'
+                                }
+                              >
+                                {statusText}
+                              </span>{' '}
+                              · {sf.trackCount} files
+                            </div>
+                          </div>
+                        </button>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {sf.sourceKind === 'directory-handle' && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                needsPrompt ? onReconnectFolder(sf.id) : onRescanFolder(sf.id)
+                              }
+                              title={needsPrompt ? 'Reconnect folder' : 'Rescan folder for updates'}
+                              className={`min-h-[36px] px-3 py-1.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 transition ${
+                                needsPrompt
+                                  ? 'bg-notora-gold text-notora-on-accent hover:bg-notora-gold-hover'
+                                  : 'bg-notora-bg border border-notora-border text-notora-cream hover:border-notora-gold/50'
+                              }`}
+                            >
+                              <RefreshCw className="w-3.5 h-3.5" />
+                              <span>{needsPrompt ? 'Reconnect' : 'Rescan'}</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => onRemoveSavedFolder(sf.id)}
+                            aria-label={`Remove saved folder ${sf.name}`}
+                            title="Forget saved folder"
+                            className="min-w-[36px] min-h-[36px] rounded-full bg-notora-bg border border-notora-border text-notora-coral hover:bg-notora-coral/15 flex items-center justify-center transition"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              <div className="flex items-center justify-between px-1 pt-1">
+                <span className="text-[11px] font-mono uppercase tracking-wider text-notora-muted">
+                  All Discovered Folders
+                </span>
+              </div>
 
               {folderList.map((f) => (
                 <button

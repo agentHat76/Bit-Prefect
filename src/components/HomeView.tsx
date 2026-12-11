@@ -1,13 +1,15 @@
 import React from 'react';
-import { Clock, FolderUp, Heart, Play, Plus, Sparkles } from 'lucide-react';
-import { SoundPathTelemetry, Track } from '../types/audio';
+import { Clock, FolderCheck, FolderUp, Heart, Play, Plus, RefreshCw, Sparkles } from 'lucide-react';
+import { SavedFolderSummary, SoundPathTelemetry, Track } from '../types/audio';
 
 interface HomeViewProps {
   tracks: Track[];
+  savedFolders: SavedFolderSummary[];
   telemetry: SoundPathTelemetry;
   onOpenSoundPath: () => void;
   onImportAudio: () => void;
   onImportFolder: () => void;
+  onReconnectFolder: (folderId: string) => void;
   onPlayFeatured: () => void;
   onFilterSmart: (type: 'favorites' | 'recent' | 'rediscover') => void;
   onFilterTag: (type: 'era' | 'mood', value: string) => void;
@@ -15,14 +17,17 @@ interface HomeViewProps {
 
 export const HomeView: React.FC<HomeViewProps> = ({
   tracks,
+  savedFolders,
   telemetry,
   onOpenSoundPath,
   onImportAudio,
   onImportFolder,
+  onReconnectFolder,
   onPlayFeatured,
   onFilterSmart,
   onFilterTag,
 }) => {
+  const pendingFolders = savedFolders.filter((f) => f.permission === 'prompt');
   const total = tracks.length;
   const losslessCount = tracks.filter((t) => !t.isLossy).length;
   const ratio = total > 0 ? Math.round((losslessCount / total) * 100) : 100;
@@ -106,6 +111,33 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </div>
         </button>
       </header>
+
+      {/* Reconnect Saved Folders Banner (after refresh/reopen) */}
+      {pendingFolders.length > 0 && (
+        <div className="bg-notora-gold/12 border border-notora-gold/40 rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-notora-gold/20 text-notora-gold flex items-center justify-center shrink-0">
+              <FolderCheck className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-xs font-semibold text-notora-cream truncate">
+                Saved Folder Location Ready to Reconnect
+              </div>
+              <div className="text-[11px] text-notora-muted truncate">
+                {pendingFolders.map((f) => f.name).join(', ')} · Tap to restore playback
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => onReconnectFolder(pendingFolders[0].id)}
+            className="min-h-[40px] px-4 py-1.5 rounded-full bg-notora-gold hover:bg-notora-gold-hover text-notora-on-accent font-semibold text-xs inline-flex items-center gap-1.5 transition shrink-0 whitespace-nowrap"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>Reconnect</span>
+          </button>
+        </div>
+      )}
 
       {/* Audiophile Telemetry Quick Strip */}
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-3">

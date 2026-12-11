@@ -83,6 +83,23 @@ export interface Track {
   peaks: number[];
   objectUrl?: string;
   synthProfile?: SynthProfile;
+  savedFolderId?: string;
+  relativePath?: string;
+  needsReconnect?: boolean;
+}
+
+export type SavedFolderSourceKind = 'directory-handle' | 'webkitdirectory' | 'files';
+
+export type SavedFolderPermission = 'granted' | 'prompt' | 'cached' | 'unavailable';
+
+export interface SavedFolderSummary {
+  id: string;
+  name: string;
+  folderPath: string;
+  addedAt: number;
+  trackCount: number;
+  sourceKind: SavedFolderSourceKind;
+  permission: SavedFolderPermission;
 }
 
 export interface Playlist {
